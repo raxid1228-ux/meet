@@ -44,10 +44,13 @@ jobs:
       - name: Run zero-compromise security audit
         run: python3 tests/security/static_audit.py
 
-      - name: Accept Android SDK licenses
+      - name: Ensure Android SDK licenses are accepted
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER=$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n1 || true)
+          mkdir -p "$SDK_ROOT/licenses"
+          printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n' >> "$SDK_ROOT/licenses/android-sdk-license"
+          printf '\n84831b9409646a918e30573bab4c9c91346d8abd\n' >> "$SDK_ROOT/licenses/android-sdk-preview-license"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1 || true)
           if [ -n "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
@@ -55,11 +58,17 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare persistent app signing keystore
+      - name: Prepare app signing keystore
         run: |
           chmod +x gradlew
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -f debug.keystore ] || [ ! -s debug.keystore ]; then
+            echo "Generating fallback debug.keystore via keytool..."
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
       - name: Restore Firebase google-services.json (when secret is configured)
@@ -73,11 +82,12 @@ jobs:
             echo "Notice: app/google-services.json is absent; building with googleServices.missing.passthrough=true."
           fi
 
-      - name: Run JVM unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest --tests "com.example.ZerekMeetingUnitTest" --tests "com.example.ExampleUnitTest"
-
-      - name: Build installable Android APK
-        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Run unit tests & build installable Android APK
+        run: |
+          ./gradlew --no-daemon --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+            :app:testDebugUnitTest --tests "com.example.ZerekMeetingUnitTest" --tests "com.example.ExampleUnitTest" \
+            :app:assembleDebug
 
       - name: Build signed Play Release APK & AAB (when upload keystore secret is configured)
         env:
@@ -88,9 +98,11 @@ jobs:
           if [ -n "${UPLOAD_KEYSTORE_BASE64}" ] && [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ]; then
             printf '%s' "${UPLOAD_KEYSTORE_BASE64}" | tr -d '\r\n' | base64 -d > "${RUNNER_TEMP}/upload-keystore.jks"
             export KEYSTORE_PATH="${RUNNER_TEMP}/upload-keystore.jks"
-            ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease
+            ./gradlew --no-daemon --stacktrace \
+              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+              :app:assembleRelease :app:bundleRelease
           else
-            echo "Optional Play upload keystore secrets not configured; publishing signed APK built with debug.keystore.base64."
+            echo "Optional Play upload keystore secrets not configured; publishing signed APK built with debug.keystore."
           fi
 
       - name: Prepare release metadata and artifacts
