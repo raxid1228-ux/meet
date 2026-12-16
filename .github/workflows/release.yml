@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "ئىختىيارىي نەشر بەلگىسى (مەسىلەن: v1.2.1)"
+        description: "ئىختىيارىي نەشر بەلگىسى (مەسىلەن: v1.2.2)"
         required: false
         default: ""
 
@@ -132,7 +132,7 @@ jobs:
           INPUT_TAG: ${{ github.event.inputs.release_tag }}
         run: |
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          VERSION_NAME="${VERSION_NAME:-1.2.1}"
+          VERSION_NAME="${VERSION_NAME:-1.2.2}"
 
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG_NAME="${{ github.ref_name }}"
