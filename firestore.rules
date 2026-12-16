@@ -1,0 +1,341 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500));
+    }
+
+    function isValidRecentMeeting(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.meetingId is string && isValidId(data.meetingId) &&
+             data.meetingCode is string && data.meetingCode.size() >= 4 && data.meetingCode.size() <= 32 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80 &&
+             data.role in ['host', 'participant'];
+    }
+
+    function isValidLocalRecording(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.meetingId is string && isValidId(data.meetingId) &&
+             data.meetingTitle is string && data.meetingTitle.size() >= 1 && data.meetingTitle.size() <= 120 &&
+             data.fileName is string && data.fileName.size() >= 5 && data.fileName.size() <= 160 &&
+             data.fileName.matches('^[a-zA-Z0-9_\\-]+\\.(m4a|mp4)$') &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 2147483647;
+    }
+
+    function isValidMeeting(data) {
+      return data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.meetingCode is string && isValidId(data.meetingCode) &&
+             data.meetingCode.size() >= 6 && data.meetingCode.size() <= 16 &&
+             data.status in ['active', 'ended'] &&
+             data.maxParticipants is int && data.maxParticipants >= 2 && data.maxParticipants <= 500 &&
+             data.participantCount is int && data.participantCount >= 0 && data.participantCount <= data.maxParticipants &&
+             data.screenSharingUid is string && data.screenSharingUid.size() <= 128 &&
+             data.screenSharingName is string && data.screenSharingName.size() <= 80 &&
+             data.recordingActive is bool;
+    }
+
+    function isValidParticipant(data, meetingId) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.meetingId is string && data.meetingId == meetingId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.role in ['host', 'participant'] &&
+             data.audioEnabled is bool &&
+             data.videoEnabled is bool &&
+             data.screenSharing is bool &&
+             data.handRaised is bool &&
+             data.audioLevel is int && data.audioLevel >= 0 && data.audioLevel <= 100;
+    }
+
+    function isValidChatMessage(data, meetingId) {
+      return data.meetingId is string && data.meetingId == meetingId &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profiles & Owner-Scoped Subcollections
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming()) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /recentMeetings/{meetingId} {
+        allow get: if isSignedIn() && isValidId(meetingId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(meetingId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().meetingId == meetingId &&
+                         incoming().keys().hasAll(['userId', 'meetingId', 'meetingCode', 'title', 'hostName', 'role', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'meetingId', 'meetingCode', 'title', 'hostName', 'role', 'createdAt', 'updatedAt']) &&
+                         isValidRecentMeeting(incoming()) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isSignedIn() &&
+                         isValidId(meetingId) &&
+                         request.auth.uid == userId &&
+                         isValidRecentMeeting(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().meetingId == existing().meetingId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'hostName', 'role', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(meetingId) && request.auth.uid == userId;
+      }
+
+      match /recordings/{recordingId} {
+        allow get: if isSignedIn() && isValidId(recordingId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(recordingId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'meetingId', 'meetingTitle', 'fileName', 'durationSeconds', 'fileSizeBytes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'meetingId', 'meetingTitle', 'fileName', 'durationSeconds', 'fileSizeBytes', 'createdAt', 'updatedAt']) &&
+                         isValidLocalRecording(incoming()) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isSignedIn() &&
+                         isValidId(recordingId) &&
+                         request.auth.uid == userId &&
+                         isValidLocalRecording(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().meetingId == existing().meetingId &&
+                         incoming().fileName == existing().fileName &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['meetingTitle', 'durationSeconds', 'fileSizeBytes', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(recordingId) && request.auth.uid == userId;
+      }
+    }
+
+    // 2. Meetings Collection (Up to 500 participants)
+    match /meetings/{meetingId} {
+      // Single-doc lookup requires knowing the exact secret meetingId/code (no PII stored here)
+      allow get: if isSignedIn() && isValidId(meetingId);
+      // List strictly restricted to meetings hosted by the current user
+      allow list: if isSignedIn() && resource.data.hostUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(meetingId) &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().meetingCode == meetingId &&
+                       incoming().status == 'active' &&
+                       incoming().participantCount == 0 &&
+                       incoming().screenSharingUid == '' &&
+                       incoming().screenSharingName == '' &&
+                       incoming().recordingActive == false &&
+                       incoming().keys().hasAll([
+                         'hostUid', 'hostName', 'title', 'meetingCode', 'status',
+                         'maxParticipants', 'participantCount', 'screenSharingUid',
+                         'screenSharingName', 'recordingActive', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'hostUid', 'hostName', 'title', 'meetingCode', 'status',
+                         'maxParticipants', 'participantCount', 'screenSharingUid',
+                         'screenSharingName', 'recordingActive', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMeeting(incoming()) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isSignedIn() &&
+                       isValidId(meetingId) &&
+                       isValidMeeting(incoming()) &&
+                       existing().status != 'ended' &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().meetingCode == existing().meetingCode &&
+                       incoming().maxParticipants == existing().maxParticipants &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) && (
+                         // Action 1: Host updates meeting controls or ends meeting
+                         (
+                           existing().hostUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'status', 'screenSharingUid', 'screenSharingName', 'recordingActive', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Participant count step (+1 join / -1 leave)
+                         (
+                           existing().status == 'active' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'updatedAt']) &&
+                           (
+                             incoming().participantCount == existing().participantCount + 1 ||
+                             incoming().participantCount == existing().participantCount - 1
+                           )
+                         ) ||
+                         // Action 3: Joined participant starts/stops own screen share
+                         (
+                           existing().status == 'active' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['screenSharingUid', 'screenSharingName', 'updatedAt']) &&
+                           (
+                             (incoming().screenSharingUid == request.auth.uid && (existing().screenSharingUid == '' || existing().screenSharingUid == request.auth.uid)) ||
+                             (incoming().screenSharingUid == '' && incoming().screenSharingName == '' && (existing().screenSharingUid == request.auth.uid || existing().hostUid == request.auth.uid))
+                           ) &&
+                           exists(/databases/$(database)/documents/meetings/$(meetingId)/participants/$(request.auth.uid))
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(meetingId) && existing().hostUid == request.auth.uid;
+
+      // 2a. Participants Subcollection (Scalable to 500 concurrent members)
+      match /participants/{participantUid} {
+        allow get: if isSignedIn() && isValidId(meetingId) && isValidId(participantUid) && (
+          request.auth.uid == participantUid ||
+          exists(/databases/$(database)/documents/meetings/$(meetingId)/participants/$(request.auth.uid)) ||
+          get(/databases/$(database)/documents/meetings/$(meetingId)).data.hostUid == request.auth.uid
+        );
+        // Client must query .whereEqualTo("meetingId", meetingId)
+        allow list: if isSignedIn() && isValidId(meetingId) && resource.data.meetingId == meetingId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(meetingId) &&
+                         isValidId(participantUid) &&
+                         request.auth.uid == participantUid &&
+                         incoming().uid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'uid', 'meetingId', 'displayName', 'role', 'audioEnabled',
+                           'videoEnabled', 'screenSharing', 'handRaised', 'audioLevel',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'uid', 'meetingId', 'displayName', 'photoUrl', 'role', 'audioEnabled',
+                           'videoEnabled', 'screenSharing', 'handRaised', 'audioLevel',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidParticipant(incoming(), meetingId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (
+                           (incoming().role == 'host' && get(/databases/$(database)/documents/meetings/$(meetingId)).data.hostUid == request.auth.uid) ||
+                           incoming().role == 'participant'
+                         ) &&
+                         get(/databases/$(database)/documents/meetings/$(meetingId)).data.status == 'active' &&
+                         get(/databases/$(database)/documents/meetings/$(meetingId)).data.participantCount < get(/databases/$(database)/documents/meetings/$(meetingId)).data.maxParticipants;
+
+        allow update: if isSignedIn() &&
+                         isValidId(meetingId) &&
+                         isValidId(participantUid) &&
+                         isValidParticipant(incoming(), meetingId) &&
+                         incoming().uid == existing().uid &&
+                         incoming().meetingId == existing().meetingId &&
+                         incoming().role == existing().role &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) && (
+                           // Action 1: Self media/hand state update
+                           (
+                             request.auth.uid == participantUid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'audioEnabled', 'videoEnabled', 'screenSharing', 'handRaised', 'audioLevel', 'updatedAt'
+                             ])
+                           ) ||
+                           // Action 2: Host moderates audio or lowers hand
+                           (
+                             get(/databases/$(database)/documents/meetings/$(meetingId)).data.hostUid == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'audioEnabled', 'handRaised', 'updatedAt'
+                             ])
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(meetingId) && isValidId(participantUid) && (
+          request.auth.uid == participantUid ||
+          get(/databases/$(database)/documents/meetings/$(meetingId)).data.hostUid == request.auth.uid
+        );
+      }
+
+      // 2b. Meeting Chat Messages Subcollection
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(meetingId) && isValidId(messageId) && (
+          exists(/databases/$(database)/documents/meetings/$(meetingId)/participants/$(request.auth.uid)) ||
+          get(/databases/$(database)/documents/meetings/$(meetingId)).data.hostUid == request.auth.uid
+        );
+        // Client must query .whereEqualTo("meetingId", meetingId)
+        allow list: if isSignedIn() && isValidId(meetingId) && resource.data.meetingId == meetingId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(meetingId) &&
+                         isValidId(messageId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().keys().hasAll(['meetingId', 'senderUid', 'senderName', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['meetingId', 'senderUid', 'senderName', 'text', 'createdAt']) &&
+                         isValidChatMessage(incoming(), meetingId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         get(/databases/$(database)/documents/meetings/$(meetingId)).data.status == 'active' &&
+                         exists(/databases/$(database)/documents/meetings/$(meetingId)/participants/$(request.auth.uid));
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(meetingId) && isValidId(messageId) && (
+          existing().senderUid == request.auth.uid ||
+          get(/databases/$(database)/documents/meetings/$(meetingId)).data.hostUid == request.auth.uid
+        );
+      }
+    }
+  }
+}

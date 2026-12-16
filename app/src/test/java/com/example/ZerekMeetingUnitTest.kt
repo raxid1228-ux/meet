@@ -1,0 +1,134 @@
+package com.example
+
+import com.example.data.ChatMessage
+import com.example.data.LocalRecording
+import com.example.data.Meeting
+import com.example.data.MeetingRepository
+import com.example.data.Participant
+import com.example.data.RecentMeeting
+import com.example.data.UserProfile
+import com.example.data.toUyghurErrorMessage
+import com.example.media.LocalRecordingManager
+import com.example.util.LocalSecurityLogger
+import com.google.firebase.firestore.FirebaseFirestoreException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class ZerekMeetingUnitTest {
+
+    @Test
+    fun meeting_code_generation_and_normalization_work() {
+        val code = MeetingRepository.generateMeetingCode()
+        assertTrue(code.startsWith("ZRK"))
+        assertEquals(8, code.length)
+        assertEquals("ZRK48AB", MeetingRepository.normalizeCode("  zrk-48ab  "))
+    }
+
+    @Test
+    fun recording_filename_validation_blocks_path_traversal() {
+        assertFalse(LocalRecordingManager.isValidFileName("../../etc/passwd.m4a"))
+        assertFalse(LocalRecordingManager.isValidFileName("bad/file.m4a"))
+        assertFalse(LocalRecordingManager.isValidFileName("script.sh"))
+        assertTrue(LocalRecordingManager.isValidFileName("rec_ZRK123_20261216.m4a"))
+        assertTrue(LocalRecordingManager.isValidFileName("rec_ZRK123_20261216.mp4"))
+    }
+
+    @Test
+    fun local_security_logger_scrubs_emails_and_secrets_on_disk() {
+        val tempDir = Files.createTempDirectory("zerek_logs_test").toFile()
+        try {
+            LocalSecurityLogger.writeSanitizedEntry(
+                dir = tempDir,
+                level = "WARN",
+                tag = "AuthTest",
+                message = "User test.user@gmail.com failed with token=secret_abc_999"
+            )
+            val logFile = File(tempDir, "zerek_yighin.log")
+            assertTrue(logFile.exists())
+            val content = logFile.readText()
+            assertFalse(content.contains("test.user@gmail.com"))
+            assertFalse(content.contains("secret_abc_999"))
+            assertTrue(content.contains("[EMAIL_REDACTED]"))
+            assertTrue(content.contains("token=[REDACTED]"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun firestore_errors_map_to_pure_uyghur_messages() {
+        val permMsg = com.example.data.mapFirestoreCodeNameToUyghur("PERMISSION_DENIED")!!
+        assertTrue(permMsg.contains("رۇخسەت"))
+        assertFalse(permMsg.contains("Exception"))
+
+        val notFoundMsg = com.example.data.mapFirestoreCodeNameToUyghur("NOT_FOUND")!!
+        assertTrue(notFoundMsg.contains("تېپىلمىدى"))
+
+        val custom = IllegalStateException("UYGHUR_MSG:بۇ يىغىن ئاخىرلاشقان.")
+        assertEquals("بۇ يىغىن ئاخىرلاشقان.", custom.toUyghurErrorMessage())
+
+        val fallback = RuntimeException("raw internal stack detail").toUyghurErrorMessage()
+        assertFalse(fallback.contains("raw internal stack detail"))
+        assertTrue(fallback.contains("مەشغۇلاتنى"))
+    }
+
+    @Test
+    fun firestore_data_models_have_500_capacity_and_safe_defaults() {
+        val meeting = Meeting()
+        assertEquals(500L, meeting.maxParticipants)
+        assertEquals("active", meeting.status)
+        assertEquals("", UserProfile().userId)
+        assertEquals("participant", RecentMeeting().role)
+        assertEquals(0L, LocalRecording().durationSeconds)
+        assertEquals(0L, Participant().audioLevel)
+        assertEquals("", ChatMessage().text)
+    }
+
+    @Test
+    fun uyghur_strings_and_rtl_theme_resources_exist() {
+        val stringsXml = File("src/main/res/values/strings.xml").let {
+            if (it.exists()) it else File("app/src/main/res/values/strings.xml")
+        }
+        val content = stringsXml.readText()
+        assertTrue(content.contains("زېرەك يىغىن"))
+        assertTrue(content.contains("زېرەك يۇمشاق دېتال گۇرۇپپىسى"))
+
+        val themeKt = File("src/main/java/com/example/ui/theme/Theme.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/ui/theme/Theme.kt")
+        }
+        assertTrue(themeKt.readText().contains("LayoutDirection.Rtl"))
+    }
+
+    @Test
+    fun day_and_night_modes_enforce_black_and_white_text_contrast() {
+        assertEquals(androidx.compose.ui.graphics.Color.White, com.example.ui.theme.TextOnDark)
+        assertEquals(androidx.compose.ui.graphics.Color.Black, com.example.ui.theme.TextOnLight)
+        assertEquals(2, com.example.ui.theme.ThemeMode.entries.size)
+        assertTrue(com.example.ui.theme.ThemeMode.entries.contains(com.example.ui.theme.ThemeMode.NIGHT))
+        assertTrue(com.example.ui.theme.ThemeMode.entries.contains(com.example.ui.theme.ThemeMode.DAY))
+    }
+
+    @Test
+    fun uyghur_national_ornaments_and_enhanced_chat_exist() {
+        val ornamentsKt = File("src/main/java/com/example/ui/components/UyghurOrnaments.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/ui/components/UyghurOrnaments.kt")
+        }
+        assertTrue(ornamentsKt.exists())
+        val ornamentSource = ornamentsKt.readText()
+        assertTrue(ornamentSource.contains("uyghurGirihBackdrop"))
+        assertTrue(ornamentSource.contains("UyghurAtlasBorderStrip"))
+        assertTrue(ornamentSource.contains("UyghurOrnamentDivider"))
+
+        val chatKt = File("src/main/java/com/example/ui/components/ParticipantsAndChatSheets.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/ui/components/ParticipantsAndChatSheets.kt")
+        }
+        val chatSource = chatKt.readText()
+        assertTrue(chatSource.contains("ChatPanelContent"))
+        assertTrue(chatSource.contains("ئۇيغۇرچە يىغىن پاراڭلىشىشى"))
+        assertTrue(chatSource.contains("ئەسسالامۇ ئەلەيكۇم"))
+    }
+}

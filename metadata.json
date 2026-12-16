@@ -1,0 +1,6 @@
+{
+  "name": "زېرەك يىغىن",
+  "description": "زېرەك يۇمشاق دېتال گۇرۇپپىسىنىڭ 500 كىشىلىك ئۇيغۇرچە ئاۋازلىق، سىنلىق يىغىن، ئېكران ئورتاقلىشىش ۋە خاتىرىلەش ئەپى.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

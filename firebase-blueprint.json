@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile stored privately per user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "Gmail address (owner-only PII)" },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "RecentMeeting": {
+      "title": "RecentMeeting",
+      "description": "User's recent hosted or joined meeting entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "meetingId": { "type": "string", "description": "Meeting document ID / code" },
+        "meetingCode": { "type": "string", "description": "Meeting join code" },
+        "title": { "type": "string", "description": "Meeting title" },
+        "hostName": { "type": "string", "description": "Host display name" },
+        "role": { "type": "string", "enum": ["host", "participant"], "description": "User role in meeting" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "meetingId", "meetingCode", "title", "hostName", "role", "createdAt", "updatedAt"]
+    },
+    "LocalRecording": {
+      "title": "LocalRecording",
+      "description": "Metadata for an on-device meeting recording stored privately for the user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "meetingId": { "type": "string", "description": "Associated meeting code" },
+        "meetingTitle": { "type": "string", "description": "Meeting title at recording time" },
+        "fileName": { "type": "string", "description": "Local file name inside filesDir/recordings" },
+        "durationSeconds": { "type": "integer", "description": "Duration in seconds" },
+        "fileSizeBytes": { "type": "integer", "description": "File size in bytes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "meetingId", "meetingTitle", "fileName", "durationSeconds", "fileSizeBytes", "createdAt", "updatedAt"]
+    },
+    "Meeting": {
+      "title": "Meeting",
+      "description": "Meeting room supporting up to 500 participants.",
+      "type": "object",
+      "properties": {
+        "hostUid": { "type": "string", "description": "Host Firebase Auth UID" },
+        "hostName": { "type": "string", "description": "Host display name" },
+        "title": { "type": "string", "description": "Meeting topic" },
+        "meetingCode": { "type": "string", "description": "Unique join code matching document ID" },
+        "status": { "type": "string", "enum": ["active", "ended"], "description": "Meeting lifecycle state" },
+        "maxParticipants": { "type": "integer", "description": "Maximum capacity (500)" },
+        "participantCount": { "type": "integer", "description": "Active participant counter" },
+        "screenSharingUid": { "type": "string", "description": "UID of participant sharing screen or empty" },
+        "screenSharingName": { "type": "string", "description": "Name of participant sharing screen or empty" },
+        "recordingActive": { "type": "boolean", "description": "Whether meeting recording indicator is active" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "hostUid",
+        "hostName",
+        "title",
+        "meetingCode",
+        "status",
+        "maxParticipants",
+        "participantCount",
+        "screenSharingUid",
+        "screenSharingName",
+        "recordingActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Participant": {
+      "title": "Participant",
+      "description": "Active participant inside a 500-capacity meeting subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Participant Firebase Auth UID" },
+        "meetingId": { "type": "string", "description": "Denormalized parent meeting ID" },
+        "displayName": { "type": "string", "description": "Participant display name" },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL" },
+        "role": { "type": "string", "enum": ["host", "participant"], "description": "Participant role" },
+        "audioEnabled": { "type": "boolean", "description": "Microphone active state" },
+        "videoEnabled": { "type": "boolean", "description": "Camera active state" },
+        "screenSharing": { "type": "boolean", "description": "Screen sharing state" },
+        "handRaised": { "type": "boolean", "description": "Hand raised state" },
+        "audioLevel": { "type": "integer", "description": "Audio input meter 0..100" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "uid",
+        "meetingId",
+        "displayName",
+        "role",
+        "audioEnabled",
+        "videoEnabled",
+        "screenSharing",
+        "handRaised",
+        "audioLevel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "In-meeting chat message.",
+      "type": "object",
+      "properties": {
+        "meetingId": { "type": "string", "description": "Denormalized parent meeting ID" },
+        "senderUid": { "type": "string", "description": "Sender Firebase Auth UID" },
+        "senderName": { "type": "string", "description": "Sender display name" },
+        "text": { "type": "string", "description": "Message body" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["meetingId", "senderUid", "senderName", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner-only user profile document"
+    },
+    "/users/{userId}/recentMeetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/RecentMeeting" },
+      "description": "User's recent hosted or joined meetings"
+    },
+    "/users/{userId}/recordings/{recordingId}": {
+      "schema": { "$ref": "#/entities/LocalRecording" },
+      "description": "User's local meeting recording metadata"
+    },
+    "/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/Meeting" },
+      "description": "Meeting rooms supporting up to 500 participants"
+    },
+    "/meetings/{meetingId}/participants/{participantUid}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "Scalable subcollection of up to 500 participants in a meeting"
+    },
+    "/meetings/{meetingId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time chat messages inside a meeting"
+    }
+  }
+}
