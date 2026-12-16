@@ -9,7 +9,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +25,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.authStateFlow
+import com.example.auth.isFirebaseConfigured
 import com.example.auth.signOut
 import com.example.data.MeetingRepository
 import com.example.media.LocalRecordingManager
@@ -52,7 +53,7 @@ class MainActivity : ComponentActivity() {
             val isDarkMode = themeMode == ThemeMode.NIGHT
             var showWelcome by rememberSaveable { mutableStateOf(true) }
 
-            SideEffect {
+            LaunchedEffect(isDarkMode) {
                 enableEdgeToEdge(
                     statusBarStyle = if (isDarkMode) {
                         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -102,7 +103,20 @@ fun AppNavigation(
     isDarkMode: Boolean,
     onToggleTheme: () -> Unit
 ) {
-    val auth = Firebase.auth
+    val context = LocalContext.current
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
+
+    if (!firebaseReady) {
+        AuthScreen(
+            isDarkMode = isDarkMode,
+            onToggleTheme = onToggleTheme,
+            firebaseConfigured = false,
+            onAuthSuccess = {}
+        )
+        return
+    }
+
+    val auth = remember { Firebase.auth }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
 
@@ -110,6 +124,7 @@ fun AppNavigation(
         AuthScreen(
             isDarkMode = isDarkMode,
             onToggleTheme = onToggleTheme,
+            firebaseConfigured = true,
             onAuthSuccess = {}
         )
     } else {

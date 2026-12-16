@@ -147,4 +147,25 @@ class ZerekMeetingUnitTest {
         assertTrue(File(resBase, "mipmap-xxxhdpi/ic_launcher.png").exists())
         assertTrue(File(resBase, "mipmap-xxxhdpi/ic_launcher_round.png").exists())
     }
+
+    @Test
+    fun launch_guards_prevent_uninitialized_firebase_crash() {
+        val mainActivity = File("src/main/java/com/example/MainActivity.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/MainActivity.kt")
+        }.readText()
+        assertTrue(mainActivity.contains("LaunchedEffect(isDarkMode)"))
+        assertTrue(mainActivity.contains("isFirebaseConfigured(context)"))
+        assertTrue(mainActivity.contains("firebaseConfigured = false"))
+
+        val authHelper = File("src/main/java/com/example/auth/GoogleAuthHelper.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/auth/GoogleAuthHelper.kt")
+        }.readText()
+        assertTrue(authHelper.contains("fun isFirebaseConfigured("))
+        assertTrue(authHelper.contains("FirebaseApp.getApps"))
+
+        val authScreen = File("src/main/java/com/example/ui/screens/AuthScreen.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/ui/screens/AuthScreen.kt")
+        }.readText()
+        assertTrue(authScreen.contains("firebase_unconfigured_banner"))
+    }
 }

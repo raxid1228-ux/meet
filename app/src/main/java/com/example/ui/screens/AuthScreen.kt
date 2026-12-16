@@ -70,6 +70,7 @@ import com.example.ui.components.uyghurGirihBackdrop
 fun AuthScreen(
     isDarkMode: Boolean,
     onToggleTheme: () -> Unit,
+    firebaseConfigured: Boolean = true,
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
@@ -79,7 +80,8 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(firebaseConfigured) {
+        if (!firebaseConfigured) return@LaunchedEffect
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -279,6 +281,29 @@ fun AuthScreen(
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (!firebaseConfigured) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .testTag("firebase_unconfigured_banner")
+                    ) {
+                        Text(
+                            text = "بۇ APK نەشرىدە Firebase سەپلىمىسى (google-services.json) قوشۇلمىغان. Gmail بىلەن كىرىش ئۈچۈن GitHub Secrets قىسمىغا GOOGLE_SERVICES_JSON_BASE64 نى قوشۇپ قايتا قۇرۇڭ.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+
                 if (errorMessage != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -317,7 +342,7 @@ fun AuthScreen(
                             }
                         )
                     },
-                    enabled = !isLoading,
+                    enabled = firebaseConfigured && !isLoading,
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
