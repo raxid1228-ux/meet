@@ -394,11 +394,11 @@ private fun MeetingsHomeContent(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(145.dp)
+                            .height(196.dp)
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.img_meeting_hero_1797413600665),
-                            contentDescription = "يىغىن زالى",
+                            painter = painterResource(id = R.drawable.img_east_turkestan_hero),
+                            contentDescription = "شەرقىي تۈركىستان مەنزىرىسى",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -407,7 +407,11 @@ private fun MeetingsHomeContent(
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, MaterialTheme.colorScheme.surface)
+                                        listOf(
+                                            Color.Transparent,
+                                            Color.Transparent,
+                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                                        )
                                     )
                                 )
                         )

@@ -131,4 +131,20 @@ class ZerekMeetingUnitTest {
         assertTrue(chatSource.contains("ئۇيغۇرچە يىغىن پاراڭلىشىشى"))
         assertTrue(chatSource.contains("ئەسسالامۇ ئەلەيكۇم"))
     }
+
+    @Test
+    fun welcome_screen_wisdom_quotes_and_custom_assets_are_present() {
+        val quotes = com.example.ui.screens.UyghurWisdomCatalog.quotes
+        assertTrue(quotes.size >= 5)
+        quotes.forEach { quote ->
+            assertTrue(quote.text.isNotBlank())
+            assertTrue(quote.source.isNotBlank())
+        }
+
+        val resBase = File("src/main/res").let { if (it.exists()) it else File("app/src/main/res") }
+        assertTrue(File(resBase, "drawable/ic_zerek_app_logo.png").exists())
+        assertTrue(File(resBase, "drawable/img_east_turkestan_hero.png").exists())
+        assertTrue(File(resBase, "mipmap-xxxhdpi/ic_launcher.png").exists())
+        assertTrue(File(resBase, "mipmap-xxxhdpi/ic_launcher_round.png").exists())
+    }
 }

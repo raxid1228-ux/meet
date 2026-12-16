@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_zerek_meet_fg_1797413600117"
+        android:drawable="@drawable/ic_zerek_app_logo"
         android:gravity="center" />
 </layer-list>

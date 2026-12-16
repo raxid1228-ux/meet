@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -29,6 +31,7 @@ import com.example.media.LocalRecordingManager
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MeetingRoomScreen
+import com.example.ui.screens.WelcomeScreen
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.ThemePreferenceManager
 import com.example.ui.theme.ZerekYighinTheme
@@ -47,6 +50,7 @@ class MainActivity : ComponentActivity() {
             val themeManager = remember(context) { ThemePreferenceManager(context) }
             val themeMode by themeManager.themeMode.collectAsStateWithLifecycle()
             val isDarkMode = themeMode == ThemeMode.NIGHT
+            var showWelcome by rememberSaveable { mutableStateOf(true) }
 
             SideEffect {
                 enableEdgeToEdge(
@@ -70,10 +74,24 @@ class MainActivity : ComponentActivity() {
             }
 
             ZerekYighinTheme(darkTheme = isDarkMode) {
-                AppNavigation(
-                    isDarkMode = isDarkMode,
-                    onToggleTheme = { themeManager.toggleTheme() }
-                )
+                Crossfade(
+                    targetState = showWelcome,
+                    animationSpec = tween(durationMillis = 450),
+                    label = "welcome_transition"
+                ) { inWelcome ->
+                    if (inWelcome) {
+                        WelcomeScreen(
+                            isDarkMode = isDarkMode,
+                            onToggleTheme = { themeManager.toggleTheme() },
+                            onContinue = { showWelcome = false }
+                        )
+                    } else {
+                        AppNavigation(
+                            isDarkMode = isDarkMode,
+                            onToggleTheme = { themeManager.toggleTheme() }
+                        )
+                    }
+                }
             }
         }
     }

@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ScreenShare
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -190,7 +189,7 @@ fun AuthScreen(
                         )
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.img_meeting_hero_1797413600665),
+                        painter = painterResource(id = R.drawable.img_east_turkestan_hero),
                         contentDescription = "زېرەك يىغىن تونۇشتۇرۇش سۈرىتى",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -202,7 +201,7 @@ fun AuthScreen(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
                                     )
                                 )
                             )
@@ -215,20 +214,14 @@ fun AuthScreen(
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_zerek_app_logo),
+                            contentDescription = stringResource(R.string.app_name),
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Videocam,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
