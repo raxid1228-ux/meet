@@ -1,0 +1,142 @@
+name: Build & Publish Android APK to GitHub Releases
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "ئىختىيارىي نەشر بەلگىسى (مەسىلەن: v1.1.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    name: Build & Release Zerek Yighin APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Python & run static security audit
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run zero-compromise security audit
+        run: python3 tests/security/static_audit.py
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare persistent app signing keystore
+        run: |
+          chmod +x gradlew
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+      - name: Run JVM unit tests
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ZerekMeetingUnitTest" --tests "com.example.ExampleUnitTest"
+
+      - name: Build installable Android APK
+        run: ./gradlew :app:assembleDebug
+
+      - name: Build signed Play Release APK & AAB (when upload keystore secret is configured)
+        if: ${{ secrets.UPLOAD_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "${{ secrets.UPLOAD_KEYSTORE_BASE64 }}" | base64 -d > "${{ runner.temp }}/upload-keystore.jks"
+          export KEYSTORE_PATH="${{ runner.temp }}/upload-keystore.jks"
+          ./gradlew :app:assembleRelease :app:bundleRelease
+
+      - name: Prepare release metadata and artifacts
+        id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_NAME="${VERSION_NAME:-1.1.0}"
+
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG_NAME="${{ github.ref_name }}"
+          elif [ -n "${INPUT_TAG}" ]; then
+            TAG_NAME="${INPUT_TAG}"
+          else
+            TAG_NAME="v${VERSION_NAME}-build.${{ github.run_number }}"
+          fi
+
+          mkdir -p release-artifacts
+
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "Error: APK not found at $APK_SRC"
+            exit 1
+          fi
+
+          APK_OUT="release-artifacts/zerek-yighin-${TAG_NAME}.apk"
+          cp "$APK_SRC" "$APK_OUT"
+
+          if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+            cp "app/build/outputs/apk/release/app-release.apk" "release-artifacts/zerek-yighin-${TAG_NAME}-release.apk"
+          fi
+          if [ -f "app/build/outputs/bundle/release/app-release.aab" ]; then
+            cp "app/build/outputs/bundle/release/app-release.aab" "release-artifacts/zerek-yighin-${TAG_NAME}-release.aab"
+          fi
+
+          (cd release-artifacts && sha256sum * > SHA256SUMS.txt)
+
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerek-yighin-${{ steps.meta.outputs.tag_name }}
+          path: release-artifacts/*
+          retention-days: 30
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: "زېرەك يىغىن ${{ steps.meta.outputs.tag_name }}"
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            ## زېرەك يىغىن (Zerek Yighin) — ئاندىرويىد ئەپى (`${{ steps.meta.outputs.tag_name }}`)
+
+            **ئىشلەپچىقارغۇچى:** زېرەك يۇمشاق دېتال گۇرۇپپىسى (UyghurAI)
+
+            ### چۈشۈرۈش ۋە قاچىلاش ئۇسۇلى
+            1. تۆۋەندىكى **Assets** تىزىملىكىدىن `zerek-yighin-${{ steps.meta.outputs.tag_name }}.apk` ھۆججىتىنى يانفونىڭىزغا چۈشۈرۈڭ.
+            2. ھۆججەتنى بېسىپ، يانفونىڭىزدا ئورنىتىڭ (تۇنجى قېتىم قاچىلىغاندا «نامەلۇم مەنبەدىن قاچىلاش» قا رۇخسەت قىلىڭ).
+            3. `SHA256SUMS.txt` ئارقىلىق چۈشۈرگەن ھۆججەتنىڭ پۈتۈنلۈكىنى تەكشۈرەلەيسىز.
+          files: |
+            release-artifacts/*
