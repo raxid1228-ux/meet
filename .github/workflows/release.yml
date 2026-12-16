@@ -67,14 +67,18 @@ jobs:
         run: ./gradlew :app:assembleDebug
 
       - name: Build signed Play Release APK & AAB (when upload keystore secret is configured)
-        if: ${{ secrets.UPLOAD_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
         env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.UPLOAD_KEYSTORE_BASE64 }}" | base64 -d > "${{ runner.temp }}/upload-keystore.jks"
-          export KEYSTORE_PATH="${{ runner.temp }}/upload-keystore.jks"
-          ./gradlew :app:assembleRelease :app:bundleRelease
+          if [ -n "${UPLOAD_KEYSTORE_BASE64}" ] && [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            echo "${UPLOAD_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/upload-keystore.jks"
+            export KEYSTORE_PATH="${RUNNER_TEMP}/upload-keystore.jks"
+            ./gradlew :app:assembleRelease :app:bundleRelease
+          else
+            echo "Optional Play upload keystore secrets not configured; publishing signed APK built with debug.keystore.base64."
+          fi
 
       - name: Prepare release metadata and artifacts
         id: meta
