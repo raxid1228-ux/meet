@@ -24,22 +24,26 @@ class MeetingForegroundService : Service() {
         const val EXTRA_MEETING_TITLE = "extra_meeting_title"
 
         fun startForMeeting(context: Context, title: String, screenShare: Boolean) {
-            val intent = Intent(context, MeetingForegroundService::class.java).apply {
-                action = if (screenShare) ACTION_START_SCREEN_SHARE else ACTION_START_MEETING
-                putExtra(EXTRA_MEETING_TITLE, title)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                val intent = Intent(context, MeetingForegroundService::class.java).apply {
+                    action = if (screenShare) ACTION_START_SCREEN_SHARE else ACTION_START_MEETING
+                    putExtra(EXTRA_MEETING_TITLE, title)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, MeetingForegroundService::class.java).apply {
-                action = ACTION_STOP
+            runCatching {
+                val intent = Intent(context, MeetingForegroundService::class.java).apply {
+                    action = ACTION_STOP
+                }
+                context.stopService(intent)
             }
-            context.startService(intent)
         }
     }
 
@@ -48,7 +52,7 @@ class MeetingForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -66,10 +70,15 @@ class MeetingForegroundService : Service() {
                     }
                 } else 0
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(NOTIFICATION_ID, notification, fgsType)
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                val started = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIFICATION_ID, notification, fgsType)
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                }
+                if (started.isFailure) {
+                    stopSelf()
                 }
             }
         }

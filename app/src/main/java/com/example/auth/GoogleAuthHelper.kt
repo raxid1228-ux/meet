@@ -26,9 +26,11 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -68,28 +70,49 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+fun checkPendingBrowserSignIn(
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit
+) {
+    if (!isFirebaseConfigured(context)) return
+    val pendingTask = Firebase.auth.pendingAuthResult ?: return
+    pendingTask
+        .addOnSuccessListener {
+            LocalSecurityLogger.logEvent(context, "INFO", TAG, "Completed pending browser Google sign-in")
+            onAuthSuccess()
+        }
+        .addOnFailureListener { e ->
+            if (e is FirebaseNetworkException) {
+                onAuthError("Google ۋە Firebase مۇلازىمىتىگە ئۇلىنالمىدى. تور ياكى VPN ئۇلىنىشىنى تەكشۈرۈڭ.")
+            } else {
+                LocalSecurityLogger.logEvent(context, "WARN", TAG, "Pending browser sign-in failed: ${e.javaClass.simpleName}")
+            }
+        }
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
-) {
+): Job? {
     if (!isFirebaseConfigured(context)) {
         onUnauthenticated()
-        return
+        return null
     }
     if (Firebase.auth.currentUser != null) {
         onAuthSuccess()
-        return
+        return null
     }
     val activity = context.findActivity() ?: run {
         onUnauthenticated()
-        return
+        return null
     }
     val clientId = resolveDefaultWebClientId(context) ?: run {
         onUnauthenticated()
-        return
+        return null
     }
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
@@ -100,7 +123,7 @@ fun attemptAutoSignIn(
         .addCredentialOption(googleIdOption)
         .build()
 
-    scope.launch {
+    return scope.launch {
         try {
             val credential = credentialManager.getCredential(activity, request).credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -121,6 +144,52 @@ fun attemptAutoSignIn(
     }
 }
 
+fun onGoogleBrowserSignInClicked(
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit = {}
+) {
+    if (!isFirebaseConfigured(context)) {
+        onAuthError("Firebase سەپلىمىسى (google-services.json) بۇ نەشرىگە قوشۇلمىغان.")
+        return
+    }
+    val activity = context.findActivity() ?: run {
+        onAuthError("پائالىيەت مۇھىتى تېپىلمىدى. ئەپنى قايتا قوزغىتىڭ.")
+        return
+    }
+    val provider = OAuthProvider.newBuilder("google.com")
+        .addCustomParameter("prompt", "select_account")
+        .build()
+
+    Firebase.auth
+        .startActivityForSignInWithProvider(activity, provider)
+        .addOnSuccessListener {
+            LocalSecurityLogger.logEvent(context, "INFO", TAG, "Browser OAuth Google sign-in succeeded")
+            onAuthSuccess()
+        }
+        .addOnFailureListener { e ->
+            Log.e(TAG, "Browser OAuth Google sign-in failed", e)
+            val msg = e.message.orEmpty()
+            LocalSecurityLogger.logEvent(context, "ERROR", TAG, "Browser OAuth failed: ${e.javaClass.simpleName}")
+            when {
+                msg.contains("canceled", ignoreCase = true) ||
+                    msg.contains("cancelled", ignoreCase = true) -> {
+                    onAuthCancelled()
+                }
+                e is FirebaseNetworkException -> {
+                    onAuthError("Google ۋە Firebase مۇلازىمىتىگە ئۇلىنالمىدى. تور ياكى VPN ئۇلىنىشىنى تەكشۈرۈڭ.")
+                }
+                e is FirebaseAuthException -> {
+                    onAuthError("گىمەئىل كىرىش مەغلۇپ بولدى (${e.errorCode}).")
+                }
+                else -> {
+                    onAuthError("تور كۆرگۈچ ئارقىلىق كىرىش مەغلۇپ بولدى (${e.javaClass.simpleName}). تور ۋە تور كۆرگۈچنى تەكشۈرۈڭ.")
+                }
+            }
+        }
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
@@ -130,7 +199,7 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     if (!isFirebaseConfigured(context)) {
-        onAuthError("Firebase سەپلىمىسى (google-services.json) بۇ نەشرىگە قوشۇلمىغان. GitHub Secrets قىسمىغا GOOGLE_SERVICES_JSON_BASE64 نى قوشۇپ قايتا قۇرۇڭ.")
+        onAuthError("Firebase سەپلىمىسى (google-services.json) بۇ نەشرىگە قوشۇلمىغان.")
         return
     }
     val activity = context.findActivity() ?: run {
@@ -138,7 +207,7 @@ fun onGoogleSignInClicked(
         return
     }
     val clientId = resolveDefaultWebClientId(context) ?: run {
-        onAuthError("گىمەئىل كىرىش سەپلىمىسى (google-services.json) تېپىلمىدى.")
+        onGoogleBrowserSignInClicked(context, onAuthSuccess, onAuthError, onAuthCancelled)
         return
     }
 
@@ -186,24 +255,25 @@ fun onGoogleSignInClicked(
                 rawMsg.contains("reauth", ignoreCase = true) ||
                 rawMsg.contains("matching credential", ignoreCase = true)
             if (isPlatformFailure) {
-                onAuthError("Google كىرىش دەلىللىشى رەت قىلىندى (ئىمزا SHA-1 ياكى Play مۇلازىمىتى ماس كەلمىدى).")
+                LocalSecurityLogger.logEvent(context, "INFO", TAG, "Falling back to browser Google OAuth after platform cancellation")
+                onGoogleBrowserSignInClicked(context, onAuthSuccess, onAuthError, onAuthCancelled)
             } else {
                 onAuthCancelled()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: NoCredentialException) {
-            Log.w(TAG, "No Google credentials found on device", e)
-            LocalSecurityLogger.logEvent(context, "WARN", TAG, "NoCredentialException")
-            onAuthError("بۇ تېلېفوندا ئىشلىتىشكە بولىدىغان Google (Gmail) ھېساباتى تېپىلمىدى ياكى Play مۇلازىمىتى چەكلەنگەن.")
+            Log.w(TAG, "No Google credentials found on device, falling back to browser OAuth", e)
+            LocalSecurityLogger.logEvent(context, "WARN", TAG, "NoCredentialException -> Browser OAuth")
+            onGoogleBrowserSignInClicked(context, onAuthSuccess, onAuthError, onAuthCancelled)
         } catch (e: GetCredentialUnsupportedException) {
-            Log.e(TAG, "Credential Manager unsupported on device", e)
-            LocalSecurityLogger.logEvent(context, "ERROR", TAG, "GetCredentialUnsupportedException")
-            onAuthError("بۇ يانفوندا Google Credential Manager / Play مۇلازىمىتى قوللانمىدى.")
+            Log.w(TAG, "Credential Manager unsupported on device, falling back to browser OAuth", e)
+            LocalSecurityLogger.logEvent(context, "WARN", TAG, "GetCredentialUnsupportedException -> Browser OAuth")
+            onGoogleBrowserSignInClicked(context, onAuthSuccess, onAuthError, onAuthCancelled)
         } catch (e: GetCredentialProviderConfigurationException) {
-            Log.e(TAG, "Google provider configuration mismatch", e)
-            LocalSecurityLogger.logEvent(context, "ERROR", TAG, "GetCredentialProviderConfigurationException")
-            onAuthError("Google مۇلازىمەت سەپلىمىسى ياكى APK ئىمزا بارمىقى (SHA-1) ماس كەلمىدى.")
+            Log.w(TAG, "Google provider config mismatch, falling back to browser OAuth", e)
+            LocalSecurityLogger.logEvent(context, "WARN", TAG, "GetCredentialProviderConfigurationException -> Browser OAuth")
+            onGoogleBrowserSignInClicked(context, onAuthSuccess, onAuthError, onAuthCancelled)
         } catch (e: FirebaseNetworkException) {
             Log.e(TAG, "Firebase network error during sign-in", e)
             LocalSecurityLogger.logEvent(context, "ERROR", TAG, "FirebaseNetworkException")
@@ -213,9 +283,9 @@ fun onGoogleSignInClicked(
             LocalSecurityLogger.logEvent(context, "ERROR", TAG, "FirebaseAuthException:${e.errorCode}")
             onAuthError("Firebase كىملىك دەلىللەش مەغلۇپ بولدى (${e.errorCode}).")
         } catch (e: Exception) {
-            Log.e(TAG, "Google Sign-In failed", e)
+            Log.e(TAG, "Google Sign-In failed, trying browser fallback", e)
             LocalSecurityLogger.logEvent(context, "ERROR", TAG, "Google Sign-In failed: ${e.javaClass.simpleName}")
-            onAuthError("گىمەئىل بىلەن كىرىش مەغلۇپ بولدى (${e.javaClass.simpleName}). تور ۋە Google Play مۇلازىمىتىنى تەكشۈرۈڭ.")
+            onGoogleBrowserSignInClicked(context, onAuthSuccess, onAuthError, onAuthCancelled)
         }
     }
 }

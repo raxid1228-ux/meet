@@ -29,12 +29,14 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,10 +63,13 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
+import com.example.auth.checkPendingBrowserSignIn
+import com.example.auth.onGoogleBrowserSignInClicked
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.components.UyghurAtlasBorderStrip
 import com.example.ui.components.UyghurOrnamentDivider
 import com.example.ui.components.uyghurGirihBackdrop
+import kotlinx.coroutines.Job
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,10 +85,16 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(firebaseConfigured) {
         if (!firebaseConfigured) return@LaunchedEffect
-        attemptAutoSignIn(
+        checkPendingBrowserSignIn(
+            context = context,
+            onAuthSuccess = onAuthSuccess,
+            onAuthError = { msg -> errorMessage = msg }
+        )
+        autoSignInJob = attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = onAuthSuccess,
@@ -344,6 +355,8 @@ fun AuthScreen(
 
                     Button(
                         onClick = {
+                            autoSignInJob?.cancel()
+                            autoSignInJob = null
                             isLoading = true
                             errorMessage = null
                             onGoogleSignInClicked(
@@ -392,6 +405,50 @@ fun AuthScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            autoSignInJob?.cancel()
+                            autoSignInJob = null
+                            isLoading = true
+                            errorMessage = null
+                            onGoogleBrowserSignInClicked(
+                                context = context,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                onAuthCancelled = {
+                                    isLoading = false
+                                }
+                            )
+                        },
+                        enabled = !isLoading,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("browser_google_sign_in_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Public,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "تور كۆرگۈچ ئارقىلىق گىمەئىل بىلەن كىرىش",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
                     }
                 }
 

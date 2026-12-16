@@ -167,5 +167,10 @@ class ZerekMeetingUnitTest {
             if (it.exists()) it else File("app/src/main/java/com/example/ui/screens/AuthScreen.kt")
         }.readText()
         assertTrue(authScreen.contains("firebase_unconfigured_banner"))
+        assertTrue(authScreen.contains("browser_google_sign_in_button"))
+        assertTrue(authScreen.contains("checkPendingBrowserSignIn"))
+
+        assertTrue(authHelper.contains("OAuthProvider"))
+        assertTrue(authHelper.contains("onGoogleBrowserSignInClicked"))
     }
 }
