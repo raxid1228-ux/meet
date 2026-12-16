@@ -10,6 +10,10 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.util.LocalSecurityLogger
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -17,7 +21,9 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -143,7 +149,21 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         try {
-            val credential = credentialManager.getCredential(activity, request).credential
+            val credential = try {
+                credentialManager.getCredential(activity, request).credential
+            } catch (primaryErr: GetCredentialException) {
+                if (primaryErr is GetCredentialCancellationException) throw primaryErr
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                credentialManager.getCredential(activity, fallbackRequest).credential
+            }
+
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 Firebase.auth.signInWithCredential(
@@ -155,15 +175,47 @@ fun onGoogleSignInClicked(
                 onAuthError("كىملىك تىپى ماس كەلمىدى. قايتا سىناڭ.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            LocalSecurityLogger.logEvent(context, "WARN", TAG, "Google Sign-In cancelled")
-            onAuthCancelled()
+            val rawMsg = e.message.orEmpty()
+            Log.w(TAG, "Google Sign-In flow cancelled or dismissed: $rawMsg", e)
+            LocalSecurityLogger.logEvent(context, "WARN", TAG, "Google Sign-In cancelled: $rawMsg")
+            val isPlatformFailure = rawMsg.contains("16") ||
+                rawMsg.contains("10") ||
+                rawMsg.contains("Caller", ignoreCase = true) ||
+                rawMsg.contains("Developer", ignoreCase = true) ||
+                rawMsg.contains("verified", ignoreCase = true) ||
+                rawMsg.contains("reauth", ignoreCase = true) ||
+                rawMsg.contains("matching credential", ignoreCase = true)
+            if (isPlatformFailure) {
+                onAuthError("Google كىرىش دەلىللىشى رەت قىلىندى (ئىمزا SHA-1 ياكى Play مۇلازىمىتى ماس كەلمىدى).")
+            } else {
+                onAuthCancelled()
+            }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "No Google credentials found on device", e)
+            LocalSecurityLogger.logEvent(context, "WARN", TAG, "NoCredentialException")
+            onAuthError("بۇ تېلېفوندا ئىشلىتىشكە بولىدىغان Google (Gmail) ھېساباتى تېپىلمىدى ياكى Play مۇلازىمىتى چەكلەنگەن.")
+        } catch (e: GetCredentialUnsupportedException) {
+            Log.e(TAG, "Credential Manager unsupported on device", e)
+            LocalSecurityLogger.logEvent(context, "ERROR", TAG, "GetCredentialUnsupportedException")
+            onAuthError("بۇ يانفوندا Google Credential Manager / Play مۇلازىمىتى قوللانمىدى.")
+        } catch (e: GetCredentialProviderConfigurationException) {
+            Log.e(TAG, "Google provider configuration mismatch", e)
+            LocalSecurityLogger.logEvent(context, "ERROR", TAG, "GetCredentialProviderConfigurationException")
+            onAuthError("Google مۇلازىمەت سەپلىمىسى ياكى APK ئىمزا بارمىقى (SHA-1) ماس كەلمىدى.")
+        } catch (e: FirebaseNetworkException) {
+            Log.e(TAG, "Firebase network error during sign-in", e)
+            LocalSecurityLogger.logEvent(context, "ERROR", TAG, "FirebaseNetworkException")
+            onAuthError("Google ۋە Firebase مۇلازىمىتىگە ئۇلىنالمىدى. تور ياكى VPN ئۇلىنىشىنى تەكشۈرۈڭ.")
+        } catch (e: FirebaseAuthException) {
+            Log.e(TAG, "FirebaseAuthException during sign-in: ${e.errorCode}", e)
+            LocalSecurityLogger.logEvent(context, "ERROR", TAG, "FirebaseAuthException:${e.errorCode}")
+            onAuthError("Firebase كىملىك دەلىللەش مەغلۇپ بولدى (${e.errorCode}).")
         } catch (e: Exception) {
             Log.e(TAG, "Google Sign-In failed", e)
             LocalSecurityLogger.logEvent(context, "ERROR", TAG, "Google Sign-In failed: ${e.javaClass.simpleName}")
-            onAuthError("گىمەئىل بىلەن كىرىش مەغلۇپ بولدى. تور ئۇلىنىشى ۋە Google مۇلازىمىتىنى تەكشۈرۈڭ.")
+            onAuthError("گىمەئىل بىلەن كىرىش مەغلۇپ بولدى (${e.javaClass.simpleName}). تور ۋە Google Play مۇلازىمىتىنى تەكشۈرۈڭ.")
         }
     }
 }
