@@ -89,6 +89,18 @@ service cloud.firestore {
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000;
     }
 
+    function isValidWebRtcSignal(data, meetingId) {
+      return data.meetingId is string && data.meetingId == meetingId &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.targetUid is string && data.targetUid.size() >= 1 && data.targetUid.size() <= 128 &&
+             data.targetUid != data.senderUid &&
+             data.type in ['offer', 'answer', 'ice', 'bye'] &&
+             data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 64 &&
+             data.sdp is string && data.sdp.size() <= 24000 &&
+             data.sdpMid is string && data.sdpMid.size() <= 64 &&
+             data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 64;
+    }
+
     // --- Collection Rules ---
 
     // 1. User Profiles & Owner-Scoped Subcollections
@@ -332,6 +344,42 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(meetingId) && isValidId(messageId) && (
+          existing().senderUid == request.auth.uid ||
+          get(/databases/$(database)/documents/meetings/$(meetingId)).data.hostUid == request.auth.uid
+        );
+      }
+
+      // 2c. WebRTC Audio/Video Signaling Subcollection
+      match /signals/{signalId} {
+        allow get: if isSignedIn() && isValidId(meetingId) && isValidId(signalId) && (
+          resource.data.senderUid == request.auth.uid ||
+          resource.data.targetUid == request.auth.uid
+        );
+        // Client must query .whereEqualTo("meetingId", meetingId).whereEqualTo("targetUid", uid)
+        allow list: if isSignedIn() && isValidId(meetingId) &&
+                       resource.data.meetingId == meetingId &&
+                       resource.data.targetUid == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(meetingId) &&
+                         isValidId(signalId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'meetingId', 'senderUid', 'targetUid', 'type',
+                           'sessionId', 'sdp', 'sdpMid', 'sdpMLineIndex', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'meetingId', 'senderUid', 'targetUid', 'type',
+                           'sessionId', 'sdp', 'sdpMid', 'sdpMLineIndex', 'createdAt'
+                         ]) &&
+                         isValidWebRtcSignal(incoming(), meetingId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         get(/databases/$(database)/documents/meetings/$(meetingId)).data.status == 'active' &&
+                         exists(/databases/$(database)/documents/meetings/$(meetingId)/participants/$(request.auth.uid));
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(meetingId) && isValidId(signalId) && (
+          existing().targetUid == request.auth.uid ||
           existing().senderUid == request.auth.uid ||
           get(/databases/$(database)/documents/meetings/$(meetingId)).data.hostUid == request.auth.uid
         );

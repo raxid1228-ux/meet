@@ -62,16 +62,16 @@ class MeetingForegroundService : Service() {
                     .ifBlank { getString(R.string.app_name) }
                 val isScreenShare = intent.action == ACTION_START_SCREEN_SHARE
                 val notification = buildNotification(title, isScreenShare)
-                val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    if (isScreenShare) {
+                val fgsType = when {
+                    isScreenShare && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                    } else {
+                    !isScreenShare && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    }
-                } else 0
+                    else -> 0
+                }
 
                 val started = runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && fgsType != 0) {
                         startForeground(NOTIFICATION_ID, notification, fgsType)
                     } else {
                         startForeground(NOTIFICATION_ID, notification)

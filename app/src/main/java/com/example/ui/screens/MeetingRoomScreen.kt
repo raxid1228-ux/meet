@@ -98,18 +98,21 @@ import com.example.data.Participant
 import com.example.data.UiState
 import com.example.media.AudioLevelMonitor
 import com.example.media.LocalRecordingManager
+import com.example.media.WebRtcMeetingManager
 import com.example.service.MeetingForegroundService
-import com.example.ui.components.CameraPreviewBox
 import com.example.ui.components.ChatBottomSheet
 import com.example.ui.components.ChatPanelContent
 import com.example.ui.components.ParticipantsBottomSheet
 import com.example.ui.components.UyghurAtlasBorderStrip
+import com.example.ui.components.WebRtcVideoSurface
 import com.example.ui.components.uyghurGirihBackdrop
 import com.example.ui.theme.AmberHand
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldLive
 import com.example.viewmodel.ActiveMeetingViewModel
 import kotlinx.coroutines.launch
+import org.webrtc.EglBase
+import org.webrtc.VideoTrack
 
 @Composable
 fun MeetingRoomScreen(
@@ -129,11 +132,34 @@ fun MeetingRoomScreen(
     val meetingState by viewModel.meetingState.collectAsStateWithLifecycle()
     val participantsState by viewModel.participantsState.collectAsStateWithLifecycle()
     val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
+    val signals by viewModel.signalsState.collectAsStateWithLifecycle()
     val mediaState by viewModel.mediaState.collectAsStateWithLifecycle()
     val noticeMessage by viewModel.noticeMessage.collectAsStateWithLifecycle()
 
     val audioMonitor = remember(context) { AudioLevelMonitor(context) }
     val audioLevel by audioMonitor.level.collectAsStateWithLifecycle()
+
+    val webRtcManager = remember(context, meetingId, currentUserId, audioMonitor) {
+        WebRtcMeetingManager(
+            context = context,
+            currentUserId = currentUserId,
+            audioMonitor = audioMonitor,
+            scope = scope,
+            onSendSignal = { targetUid, type, sessionId, sdp, sdpMid, sdpMLineIndex ->
+                viewModel.sendWebRtcSignal(targetUid, type, sessionId, sdp, sdpMid, sdpMLineIndex)
+            },
+            onDeleteSignal = { signalId ->
+                viewModel.deleteWebRtcSignal(signalId)
+            },
+            onStatusNotice = { msg ->
+                viewModel.showNotice(msg)
+            }
+        )
+    }
+    val localVideoTrack by webRtcManager.localVideoTrack.collectAsStateWithLifecycle()
+    val remoteVideoTracks by webRtcManager.remoteVideoTracks.collectAsStateWithLifecycle()
+    val connectedPeerCount by webRtcManager.connectedPeerCount.collectAsStateWithLifecycle()
+    val activePeerCount by webRtcManager.activePeerCount.collectAsStateWithLifecycle()
 
     var showParticipantsSheet by remember { mutableStateOf(false) }
     var showChatSheet by remember { mutableStateOf(false) }
@@ -208,6 +234,7 @@ fun MeetingRoomScreen(
     }
 
     LaunchedEffect(Unit) {
+        audioMonitor.configureForMeeting(mediaState.speakerphoneEnabled)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
@@ -224,12 +251,34 @@ fun MeetingRoomScreen(
         }
     }
 
-    LaunchedEffect(mediaState.audioEnabled, hasMicPerm) {
-        if (mediaState.audioEnabled && hasMicPerm) {
-            audioMonitor.startMonitoring(scope, true)
-        } else {
-            audioMonitor.stopMonitoring()
+    LaunchedEffect(hasMicPerm, mediaState.screenSharing, meetingTitle) {
+        if (hasMicPerm && !mediaState.screenSharing) {
+            MeetingForegroundService.startForMeeting(context, meetingTitle, screenShare = false)
         }
+    }
+
+    LaunchedEffect(mediaState.audioEnabled, hasMicPerm) {
+        webRtcManager.updateLocalAudioState(
+            enabled = mediaState.audioEnabled,
+            micPermissionGranted = hasMicPerm
+        )
+    }
+
+    LaunchedEffect(mediaState.videoEnabled, hasCameraPerm, mediaState.useFrontCamera) {
+        webRtcManager.updateLocalVideoState(
+            enabled = mediaState.videoEnabled,
+            cameraPermissionGranted = hasCameraPerm,
+            frontCamera = mediaState.useFrontCamera
+        )
+    }
+
+    LaunchedEffect(participants) {
+        viewModel.syncRemoteHostMute(participants)
+        webRtcManager.syncParticipants(participants)
+    }
+
+    LaunchedEffect(signals) {
+        webRtcManager.onSignalsReceived(signals)
     }
 
     LaunchedEffect(audioLevel) {
@@ -255,6 +304,8 @@ fun MeetingRoomScreen(
                     fileSizeBytes = res?.fileSizeBytes
                 )
             }
+            webRtcManager.release()
+            audioMonitor.release()
             MeetingForegroundService.stop(context)
             onExitMeeting()
         }
@@ -262,6 +313,7 @@ fun MeetingRoomScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            webRtcManager.release()
             audioMonitor.release()
             if (mediaState.recordingActive) {
                 recordingManager.stopRecording()
@@ -310,6 +362,8 @@ fun MeetingRoomScreen(
                     elapsedSeconds = mediaState.elapsedMeetingSeconds,
                     participantCount = (meeting?.participantCount ?: participants.size.toLong()),
                     maxParticipants = meeting?.maxParticipants ?: 500L,
+                    connectedPeerCount = connectedPeerCount,
+                    activePeerCount = activePeerCount,
                     isRecording = mediaState.recordingActive || (meeting?.recordingActive == true),
                     recordingSeconds = mediaState.recordingSeconds,
                     isDarkMode = isDarkMode,
@@ -482,11 +536,17 @@ fun MeetingRoomScreen(
                                     ) {
                                         items(participants.take(12), key = { it.uid }) { participant ->
                                             val isSelf = participant.uid == currentUserId
+                                            val tileVideoTrack = if (isSelf) {
+                                                if (mediaState.videoEnabled && hasCameraPerm) localVideoTrack else null
+                                            } else {
+                                                if (participant.videoEnabled) remoteVideoTracks[participant.uid] else null
+                                            }
                                             ParticipantVideoTile(
                                                 participant = participant,
                                                 isSelf = isSelf,
-                                                showSelfCamera = isSelf && mediaState.videoEnabled && hasCameraPerm,
-                                                useFrontCamera = mediaState.useFrontCamera,
+                                                videoTrack = tileVideoTrack,
+                                                eglContext = webRtcManager.eglBaseContext,
+                                                mirrorVideo = isSelf && mediaState.useFrontCamera,
                                                 liveAudioLevel = if (isSelf) audioLevel else participant.audioLevel.toInt()
                                             )
                                         }
@@ -680,6 +740,8 @@ private fun MeetingTopBar(
     elapsedSeconds: Long,
     participantCount: Long,
     maxParticipants: Long,
+    connectedPeerCount: Int,
+    activePeerCount: Int,
     isRecording: Boolean,
     recordingSeconds: Long,
     isDarkMode: Boolean,
@@ -710,10 +772,17 @@ private fun MeetingTopBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val audioStatusSuffix = when {
+                        activePeerCount <= 0 -> ""
+                        connectedPeerCount > 0 -> " · ئاۋاز ئۇلاندى ($connectedPeerCount)"
+                        else -> " · ئاۋاز ئۇلىنىۋاتىدۇ…"
+                    }
                     Text(
-                        text = "${formatTimer(elapsedSeconds)} · $participantCount / $maxParticipants كىشى",
+                        text = "${formatTimer(elapsedSeconds)} · $participantCount / $maxParticipants كىشى$audioStatusSuffix",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (connectedPeerCount > 0) EmeraldLive else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -784,8 +853,9 @@ private fun MeetingTopBar(
 private fun ParticipantVideoTile(
     participant: Participant,
     isSelf: Boolean,
-    showSelfCamera: Boolean,
-    useFrontCamera: Boolean,
+    videoTrack: VideoTrack?,
+    eglContext: EglBase.Context,
+    mirrorVideo: Boolean,
     liveAudioLevel: Int
 ) {
     val isSpeaking = participant.audioEnabled && liveAudioLevel > 15
@@ -814,9 +884,11 @@ private fun ParticipantVideoTile(
                 shape = RoundedCornerShape(22.dp)
             )
     ) {
-        if (showSelfCamera) {
-            CameraPreviewBox(
-                useFrontCamera = useFrontCamera,
+        if (videoTrack != null) {
+            WebRtcVideoSurface(
+                videoTrack = videoTrack,
+                eglContext = eglContext,
+                mirror = mirrorVideo,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

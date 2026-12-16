@@ -57,6 +57,15 @@ object LocalSecurityLogger {
         writeSanitizedEntry(dir, level, tag, message)
     }
 
+    fun w(context: Context, tag: String, message: String) {
+        logEvent(context, "WARN", tag, message)
+    }
+
+    fun e(context: Context, tag: String, message: String, error: Throwable? = null) {
+        val full = if (error != null) "$message: ${error.message ?: error.javaClass.simpleName}" else message
+        logEvent(context, "ERROR", tag, full)
+    }
+
     @Synchronized
     fun writeSanitizedEntry(
         dir: File,

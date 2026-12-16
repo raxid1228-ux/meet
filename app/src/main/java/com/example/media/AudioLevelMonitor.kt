@@ -1,119 +1,160 @@
 package com.example.media
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.media.AudioFormat
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.AudioRecord
-import android.media.MediaRecorder
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlin.math.sqrt
 
 /**
- * Monitors real microphone input energy via AudioRecord for live audio-level visualization
- * and manages AudioManager speakerphone routing.
+ * Manages AudioManager voice-communication routing (AudioFocus, speakerphone / earpiece / Bluetooth
+ * on Android 12+ and legacy devices) and computes live microphone RMS levels from WebRTC PCM samples
+ * without opening a competing AudioRecord instance.
  */
-class AudioLevelMonitor(private val context: Context) {
-    private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+class AudioLevelMonitor(context: Context) {
+    private val audioManager =
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
     private val _level = MutableStateFlow(0)
     val level: StateFlow<Int> = _level.asStateFlow()
 
     private val _speakerphoneEnabled = MutableStateFlow(true)
     val speakerphoneEnabled: StateFlow<Boolean> = _speakerphoneEnabled.asStateFlow()
 
-    private var monitorJob: Job? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var lastSampleEmitMs = 0L
+
+    @Suppress("DEPRECATION")
+    private val legacyFocusListener = AudioManager.OnAudioFocusChangeListener { }
+
+    fun configureForMeeting(speakerphone: Boolean) {
+        requestVoiceAudioFocus()
+        setSpeakerphone(speakerphone)
+    }
 
     fun setSpeakerphone(enabled: Boolean) {
         _speakerphoneEnabled.value = enabled
+        val manager = audioManager ?: return
         try {
-            audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
-            @Suppress("DEPRECATION")
-            audioManager?.isSpeakerphoneOn = enabled
+            manager.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val devices = manager.availableCommunicationDevices
+                if (enabled) {
+                    val speaker = devices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    }
+                    if (speaker != null) {
+                        manager.setCommunicationDevice(speaker)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        manager.isSpeakerphoneOn = true
+                    }
+                } else {
+                    val preferredNonSpeaker = devices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    }
+                    if (preferredNonSpeaker != null) {
+                        manager.setCommunicationDevice(preferredNonSpeaker)
+                    } else {
+                        manager.clearCommunicationDevice()
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                manager.isSpeakerphoneOn = enabled
+            }
         } catch (_: Exception) {
         }
     }
 
-    @SuppressLint("MissingPermission")
-    fun startMonitoring(scope: CoroutineScope, hasMicPermission: Boolean) {
-        stopMonitoring()
-        if (!hasMicPermission) {
-            _level.value = 0
+    /**
+     * Computes normalized RMS audio level (0..100) from WebRTC 16-bit little-endian PCM bytes.
+     */
+    fun updateLevelFromPcm(pcmBytes: ByteArray, micEnabled: Boolean) {
+        if (!micEnabled) {
+            if (_level.value != 0) _level.value = 0
             return
         }
-        monitorJob = scope.launch(Dispatchers.IO) {
-            val sampleRate = 16000
-            val minBuffer = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            if (minBuffer <= 0) {
-                _level.value = 0
-                return@launch
-            }
-            var record: AudioRecord? = null
-            try {
-                record = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuffer
-                )
-                if (record.state != AudioRecord.STATE_INITIALIZED) {
-                    _level.value = 0
-                    return@launch
-                }
-                record.startRecording()
-                val buffer = ShortArray(minBuffer / 2)
-                while (isActive) {
-                    val read = record.read(buffer, 0, buffer.size)
-                    if (read > 0) {
-                        var sum = 0.0
-                        for (i in 0 until read) {
-                            val sample = buffer[i].toDouble()
-                            sum += sample * sample
-                        }
-                        val rms = sqrt(sum / read)
-                        val normalized = ((rms / 3000.0) * 100.0).toInt().coerceIn(0, 100)
-                        _level.value = normalized
-                    }
-                    delay(180)
-                }
-            } catch (_: Exception) {
-                _level.value = 0
-            } finally {
-                try {
-                    record?.stop()
-                } catch (_: Exception) {
-                }
-                try {
-                    record?.release()
-                } catch (_: Exception) {
-                }
-                _level.value = 0
-            }
+        val now = System.currentTimeMillis()
+        if (now - lastSampleEmitMs < 150L) return
+        lastSampleEmitMs = now
+
+        val sampleCount = pcmBytes.size / 2
+        if (sampleCount <= 0) return
+
+        var sum = 0.0
+        var i = 0
+        while (i + 1 < pcmBytes.size) {
+            val low = pcmBytes[i].toInt() and 0xFF
+            val high = pcmBytes[i + 1].toInt()
+            val sample = ((high shl 8) or low).toShort().toDouble()
+            sum += sample * sample
+            i += 2
         }
+        val rms = sqrt(sum / sampleCount)
+        val normalized = ((rms / 2800.0) * 100.0).toInt().coerceIn(0, 100)
+        _level.value = normalized
     }
 
-    fun stopMonitoring() {
-        monitorJob?.cancel()
-        monitorJob = null
+    fun resetLevel() {
         _level.value = 0
     }
 
-    fun release() {
-        stopMonitoring()
+    private fun requestVoiceAudioFocus() {
+        val manager = audioManager ?: return
         try {
-            audioManager?.mode = AudioManager.MODE_NORMAL
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(legacyFocusListener)
+                    .build()
+                audioFocusRequest = req
+                manager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                manager.requestAudioFocus(
+                    legacyFocusListener,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun release() {
+        _level.value = 0
+        val manager = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                manager.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                manager.isSpeakerphoneOn = false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                manager.abandonAudioFocus(legacyFocusListener)
+            }
+            manager.mode = AudioManager.MODE_NORMAL
         } catch (_: Exception) {
         }
     }

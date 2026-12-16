@@ -7,6 +7,7 @@ import com.example.data.MeetingRepository
 import com.example.data.Participant
 import com.example.data.RecentMeeting
 import com.example.data.UserProfile
+import com.example.data.WebRtcSignal
 import com.example.data.toUyghurErrorMessage
 import com.example.media.LocalRecordingManager
 import com.example.util.LocalSecurityLogger
@@ -172,5 +173,28 @@ class ZerekMeetingUnitTest {
 
         assertTrue(authHelper.contains("OAuthProvider"))
         assertTrue(authHelper.contains("onGoogleBrowserSignInClicked"))
+    }
+
+    @Test
+    fun webrtc_real_time_audio_transport_and_signal_model_are_configured() {
+        val signal = WebRtcSignal()
+        assertEquals("", signal.senderUid)
+        assertEquals("", signal.targetUid)
+        assertEquals(0L, signal.sdpMLineIndex)
+
+        val webrtcMgr = File("src/main/java/com/example/media/WebRtcMeetingManager.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/media/WebRtcMeetingManager.kt")
+        }.readText()
+        assertTrue(webrtcMgr.contains("JavaAudioDeviceModule"))
+        assertTrue(webrtcMgr.contains("setSamplesReadyCallback"))
+        assertTrue(webrtcMgr.contains("pendingRemoteCandidates"))
+        assertTrue(webrtcMgr.contains("track.setVolume(1.0)"))
+
+        val roomScreen = File("src/main/java/com/example/ui/screens/MeetingRoomScreen.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/ui/screens/MeetingRoomScreen.kt")
+        }.readText()
+        assertTrue(roomScreen.contains("WebRtcMeetingManager"))
+        assertTrue(roomScreen.contains("audioMonitor.configureForMeeting"))
+        assertTrue(roomScreen.contains("WebRtcVideoSurface"))
     }
 }

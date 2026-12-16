@@ -123,6 +123,33 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["meetingId", "senderUid", "senderName", "text", "createdAt"]
+    },
+    "WebRtcSignal": {
+      "title": "WebRtcSignal",
+      "description": "Ephemeral WebRTC SDP offer/answer or ICE candidate signal between two meeting participants.",
+      "type": "object",
+      "properties": {
+        "meetingId": { "type": "string", "description": "Denormalized parent meeting ID" },
+        "senderUid": { "type": "string", "description": "Sender Firebase Auth UID" },
+        "targetUid": { "type": "string", "description": "Recipient Firebase Auth UID" },
+        "type": { "type": "string", "enum": ["offer", "answer", "ice", "bye"], "description": "WebRTC signaling message type" },
+        "sessionId": { "type": "string", "description": "Peer session identifier" },
+        "sdp": { "type": "string", "description": "SDP body or ICE candidate SDP string" },
+        "sdpMid": { "type": "string", "description": "ICE sdpMid" },
+        "sdpMLineIndex": { "type": "integer", "description": "ICE sdpMLineIndex" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "meetingId",
+        "senderUid",
+        "targetUid",
+        "type",
+        "sessionId",
+        "sdp",
+        "sdpMid",
+        "sdpMLineIndex",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -149,6 +176,10 @@
     "/meetings/{meetingId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Real-time chat messages inside a meeting"
+    },
+    "/meetings/{meetingId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/WebRtcSignal" },
+      "description": "Ephemeral WebRTC audio/video signaling messages between participants"
     }
   }
 }

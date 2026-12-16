@@ -681,4 +681,88 @@ class MeetingRepository(
             Result.failure(e)
         }
     }
+
+    fun observeIncomingSignals(meetingId: String): Flow<List<WebRtcSignal>> = flow {
+        val uid = requireUserId()
+        val path = "meetings/$meetingId/signals"
+        emitAll(
+            db.collection("meetings").document(meetingId)
+                .collection("signals")
+                .whereEqualTo("meetingId", meetingId)
+                .whereEqualTo("targetUid", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        WebRtcSignal::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(fsError ?: error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun sendSignal(
+        meetingId: String,
+        targetUid: String,
+        type: String,
+        sessionId: String,
+        sdp: String = "",
+        sdpMid: String = "",
+        sdpMLineIndex: Int = 0
+    ): Result<Unit> {
+        val path = "meetings/$meetingId/signals"
+        return try {
+            val uid = requireUserId()
+            if (targetUid.isBlank() || targetUid == uid) return Result.success(Unit)
+            val safeType = if (type in setOf("offer", "answer", "ice", "bye")) type else return Result.success(Unit)
+            val docRef = db.collection("meetings").document(meetingId)
+                .collection("signals").document()
+            docRef.set(
+                mapOf(
+                    "meetingId" to meetingId,
+                    "senderUid" to uid,
+                    "targetUid" to targetUid.take(128),
+                    "type" to safeType,
+                    "sessionId" to sessionId.ifBlank { "s0" }.take(64),
+                    "sdp" to sdp.take(24000),
+                    "sdpMid" to sdpMid.take(64),
+                    "sdpMLineIndex" to sdpMLineIndex.coerceIn(0, 64).toLong(),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSignal(meetingId: String, signalId: String): Result<Unit> {
+        if (signalId.isBlank()) return Result.success(Unit)
+        val path = "meetings/$meetingId/signals/$signalId"
+        return try {
+            requireUserId()
+            db.collection("meetings").document(meetingId)
+                .collection("signals").document(signalId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 }

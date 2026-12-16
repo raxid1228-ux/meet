@@ -93,6 +93,21 @@ data class ChatMessage(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class WebRtcSignal(
+    @DocumentId val id: String = "",
+    val meetingId: String = "",
+    val senderUid: String = "",
+    val targetUid: String = "",
+    val type: String = "",
+    val sessionId: String = "",
+    val sdp: String = "",
+    val sdpMid: String = "",
+    val sdpMLineIndex: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>

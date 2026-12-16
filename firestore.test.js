@@ -301,3 +301,104 @@ test("Local recordings metadata: owner-only CRUD with path-traversal filename va
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("recordings").get());
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("recordings").get());
 });
+
+test("WebRTC signaling: participant can send/receive target-scoped signals; non-participants and cross-target reads fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await adminDb.collection("meetings").doc("ZRK700").set({
+      hostUid: ALICE_UID,
+      hostName: "ئەلى",
+      title: "ئاۋاز سىنىقى",
+      meetingCode: "ZRK700",
+      status: "active",
+      maxParticipants: 500,
+      participantCount: 2,
+      screenSharingUid: "",
+      screenSharingName: "",
+      recordingActive: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await adminDb.collection("meetings").doc("ZRK700").collection("participants").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      meetingId: "ZRK700",
+      displayName: "ئەلى",
+      role: "host",
+      audioEnabled: true,
+      videoEnabled: false,
+      screenSharing: false,
+      handRaised: false,
+      audioLevel: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await adminDb.collection("meetings").doc("ZRK700").collection("participants").doc(BOB_UID).set({
+      uid: BOB_UID,
+      meetingId: "ZRK700",
+      displayName: "باتۇر",
+      role: "participant",
+      audioEnabled: true,
+      videoEnabled: false,
+      screenSharing: false,
+      handRaised: false,
+      audioLevel: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Alice sends WebRTC offer to Bob
+  await assertSucceeds(
+    aliceDb.collection("meetings").doc("ZRK700").collection("signals").doc("sig_1").set({
+      meetingId: "ZRK700",
+      senderUid: ALICE_UID,
+      targetUid: BOB_UID,
+      type: "offer",
+      sessionId: "sess_1",
+      sdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
+      sdpMid: "",
+      sdpMLineIndex: 0,
+      createdAt: now,
+    })
+  );
+
+  // Non-participant Charlie cannot send signals
+  await assertFails(
+    charlieDb.collection("meetings").doc("ZRK700").collection("signals").doc("sig_bad").set({
+      meetingId: "ZRK700",
+      senderUid: CHARLIE_UID,
+      targetUid: BOB_UID,
+      type: "offer",
+      sessionId: "sess_2",
+      sdp: "v=0",
+      sdpMid: "",
+      sdpMLineIndex: 0,
+      createdAt: now,
+    })
+  );
+
+  // Bob can query signals targeted to Bob; Charlie cannot read Bob's signals
+  await assertSucceeds(
+    bobDb.collection("meetings").doc("ZRK700").collection("signals")
+      .where("meetingId", "==", "ZRK700")
+      .where("targetUid", "==", BOB_UID)
+      .get()
+  );
+  await assertFails(
+    charlieDb.collection("meetings").doc("ZRK700").collection("signals")
+      .where("meetingId", "==", "ZRK700")
+      .where("targetUid", "==", BOB_UID)
+      .get()
+  );
+
+  // Bob consumes and deletes the signal
+  await assertSucceeds(
+    bobDb.collection("meetings").doc("ZRK700").collection("signals").doc("sig_1").delete()
+  );
+});
+

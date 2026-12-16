@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.zerekmeet.qutluq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.3.1"
+    versionCode = 8
+    versionName = "1.4.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -106,6 +106,7 @@ dependencies {
   // implementation(libs.androidx.room.ktx)
   // implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
+  implementation(libs.stream.webrtc)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)

@@ -8,6 +8,7 @@ import com.example.data.Meeting
 import com.example.data.MeetingRepository
 import com.example.data.Participant
 import com.example.data.UiState
+import com.example.data.WebRtcSignal
 import com.example.data.toUyghurErrorMessage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -112,6 +113,26 @@ class ActiveMeetingViewModel(
                 initialValue = UiState.Loading
             )
 
+    val signalsState: StateFlow<List<WebRtcSignal>> =
+        repository.observeIncomingSignals(meetingId)
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                val root = fsError ?: error
+                Log.w(TAG, "Error observing WebRTC signals", root)
+                if (fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    _noticeMessage.value = "ئاۋاز سىگنال رۇخسىتى (firestore.rules signals) يېتەرلىك ئەمەس."
+                }
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
+
     private val _mediaState = MutableStateFlow(
         LocalMediaUiState(
             audioEnabled = initialAudioEnabled,
@@ -125,6 +146,7 @@ class ActiveMeetingViewModel(
 
     private var recordingTimerJob: Job? = null
     private var lastSyncedAudioLevel = -1
+    private var lastObservedSelfAudioEnabled: Boolean? = null
 
     init {
         viewModelScope.launch {
@@ -146,9 +168,47 @@ class ActiveMeetingViewModel(
     }
 
     fun setAudioEnabled(enabled: Boolean) {
+        lastObservedSelfAudioEnabled = enabled
         val updated = _mediaState.value.copy(audioEnabled = enabled)
         _mediaState.value = updated
         syncSelfMedia(updated, audioLevel = if (enabled) 12 else 0)
+    }
+
+    fun syncRemoteHostMute(participants: List<Participant>) {
+        val self = participants.firstOrNull { it.uid == currentUserId } ?: return
+        val prev = lastObservedSelfAudioEnabled
+        lastObservedSelfAudioEnabled = self.audioEnabled
+        if (prev == true && !self.audioEnabled && _mediaState.value.audioEnabled) {
+            _mediaState.value = _mediaState.value.copy(audioEnabled = false)
+            _noticeMessage.value = "رىياسەتچى سىزنىڭ مىكروفونىڭىزنى ئۆچۈردى."
+        }
+    }
+
+    fun sendWebRtcSignal(
+        targetUid: String,
+        type: String,
+        sessionId: String,
+        sdp: String,
+        sdpMid: String,
+        sdpMLineIndex: Int
+    ) {
+        viewModelScope.launch {
+            repository.sendSignal(
+                meetingId = meetingId,
+                targetUid = targetUid,
+                type = type,
+                sessionId = sessionId,
+                sdp = sdp,
+                sdpMid = sdpMid,
+                sdpMLineIndex = sdpMLineIndex
+            )
+        }
+    }
+
+    fun deleteWebRtcSignal(signalId: String) {
+        viewModelScope.launch {
+            repository.deleteSignal(meetingId, signalId)
+        }
     }
 
     fun setVideoEnabled(enabled: Boolean) {
