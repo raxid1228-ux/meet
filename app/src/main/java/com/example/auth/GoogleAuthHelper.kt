@@ -180,6 +180,9 @@ fun onGoogleBrowserSignInClicked(
                 e is FirebaseNetworkException -> {
                     onAuthError("Google ۋە Firebase مۇلازىمىتىگە ئۇلىنالمىدى. تور ياكى VPN ئۇلىنىشىنى تەكشۈرۈڭ.")
                 }
+                e is FirebaseAuthException && e.errorCode == "ERROR_INVALID_CERT_HASH" -> {
+                    onAuthError("ئەپ ئىمزا گۇۋاھنامىسى (SHA-1) Firebase بىلەن ماس كەلمىدى (ERROR_INVALID_CERT_HASH). GitHub Secrets قا DEBUG_KEYSTORE_BASE64 نى قوشۇپ قايتا قۇرۇڭ ياكى بىۋاسىتە AI Studio دىن APK چۈشۈرۈڭ.")
+                }
                 e is FirebaseAuthException -> {
                     onAuthError("گىمەئىل كىرىش مەغلۇپ بولدى (${e.errorCode}).")
                 }
@@ -249,10 +252,13 @@ fun onGoogleSignInClicked(
             LocalSecurityLogger.logEvent(context, "WARN", TAG, "Google Sign-In cancelled: $rawMsg")
             val isPlatformFailure = rawMsg.contains("16") ||
                 rawMsg.contains("10") ||
+                rawMsg.contains("284") ||
                 rawMsg.contains("Caller", ignoreCase = true) ||
                 rawMsg.contains("Developer", ignoreCase = true) ||
                 rawMsg.contains("verified", ignoreCase = true) ||
                 rawMsg.contains("reauth", ignoreCase = true) ||
+                rawMsg.contains("cert", ignoreCase = true) ||
+                rawMsg.contains("sha", ignoreCase = true) ||
                 rawMsg.contains("matching credential", ignoreCase = true)
             if (isPlatformFailure) {
                 LocalSecurityLogger.logEvent(context, "INFO", TAG, "Falling back to browser Google OAuth after platform cancellation")
@@ -281,7 +287,11 @@ fun onGoogleSignInClicked(
         } catch (e: FirebaseAuthException) {
             Log.e(TAG, "FirebaseAuthException during sign-in: ${e.errorCode}", e)
             LocalSecurityLogger.logEvent(context, "ERROR", TAG, "FirebaseAuthException:${e.errorCode}")
-            onAuthError("Firebase كىملىك دەلىللەش مەغلۇپ بولدى (${e.errorCode}).")
+            if (e.errorCode == "ERROR_INVALID_CERT_HASH") {
+                onAuthError("ئەپ ئىمزا گۇۋاھنامىسى (SHA-1) Firebase بىلەن ماس كەلمىدى (ERROR_INVALID_CERT_HASH). GitHub Secrets قا DEBUG_KEYSTORE_BASE64 نى قوشۇپ قايتا قۇرۇڭ ياكى AI Studio دىن بىۋاسىتە APK چۈشۈرۈڭ.")
+            } else {
+                onAuthError("Firebase كىملىك دەلىللەش مەغلۇپ بولدى (${e.errorCode}).")
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Google Sign-In failed, trying browser fallback", e)
             LocalSecurityLogger.logEvent(context, "ERROR", TAG, "Google Sign-In failed: ${e.javaClass.simpleName}")

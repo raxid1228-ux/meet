@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "ئىختىيارىي نەشر بەلگىسى (مەسىلەن: v1.3.0)"
+        description: "ئىختىيارىي نەشر بەلگىسى (مەسىلەن: v1.3.1)"
         required: false
         default: ""
 
@@ -59,17 +59,26 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare app signing keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           chmod +x gradlew
-          if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
+          if [ -n "${DEBUG_KEYSTORE_BASE64}" ]; then
+            printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n' | base64 -d > debug.keystore || rm -f debug.keystore
+            echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 GitHub Secret."
+          elif [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
             tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+            echo "Restored debug.keystore from repository debug.keystore.base64."
           fi
           if [ ! -f debug.keystore ] || [ ! -s debug.keystore ]; then
-            echo "Generating fallback debug.keystore via keytool..."
+            echo "Warning: DEBUG_KEYSTORE_BASE64 secret and debug.keystore.base64 were not found; generating fallback debug.keystore via keytool..."
             keytool -genkeypair -v -keystore debug.keystore -storepass android \
               -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
               -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android 2>/dev/null | awk '/SHA1:/ {gsub(/:/, "", $2); print tolower($2); exit}')
+          echo "APK signing keystore SHA1: ${ACTUAL_SHA1}"
+          echo "ACTUAL_SHA1=${ACTUAL_SHA1}" >> "$GITHUB_ENV"
 
       - name: Restore Firebase google-services.json (when secret is configured)
         env:
@@ -101,6 +110,23 @@ jobs:
               if summary:
                   with open(summary, "a", encoding="utf-8") as sf:
                       sf.write("⚠️ `GOOGLE_SERVICES_JSON` (or `GOOGLE_SERVICES_JSON_BASE64`) is not set in repository Secrets. Google Sign-In will require adding it to Secrets and re-running.\n")
+
+          actual_sha1 = (os.environ.get("ACTUAL_SHA1") or "").lower().strip()
+          if os.path.isfile(target) and actual_sha1:
+              with open(target, "r", encoding="utf-8") as gf:
+                  gdata = json.load(gf)
+              certs = []
+              for c in gdata.get("client", []):
+                  for oc in c.get("oauth_client", []):
+                      ch = (oc.get("android_info") or {}).get("certificate_hash", "").lower().strip()
+                      if ch:
+                          certs.append(ch)
+              if certs and actual_sha1 not in certs:
+                  print(f"WARNING: Signing keystore SHA-1 ({actual_sha1}) does not match google-services.json ({certs})! Add DEBUG_KEYSTORE_BASE64 secret.")
+                  summary = os.environ.get("GITHUB_STEP_SUMMARY")
+                  if summary:
+                      with open(summary, "a", encoding="utf-8") as sf:
+                          sf.write(f"⚠️ Signing SHA-1 `{actual_sha1}` does not match Firebase `google-services.json` `{certs}`. Add `DEBUG_KEYSTORE_BASE64` to GitHub Secrets so Google Sign-In (`ERROR_INVALID_CERT_HASH`) passes.\n")
           PY
 
       - name: Run unit tests & build installable Android APK
@@ -132,7 +158,7 @@ jobs:
           INPUT_TAG: ${{ github.event.inputs.release_tag }}
         run: |
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          VERSION_NAME="${VERSION_NAME:-1.3.0}"
+          VERSION_NAME="${VERSION_NAME:-1.3.1}"
 
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG_NAME="${{ github.ref_name }}"
