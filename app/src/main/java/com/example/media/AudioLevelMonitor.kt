@@ -49,7 +49,11 @@ class AudioLevelMonitor(context: Context) {
                         it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                     }
                     if (speaker != null) {
-                        manager.setCommunicationDevice(speaker)
+                        val routed = manager.setCommunicationDevice(speaker)
+                        if (!routed) {
+                            @Suppress("DEPRECATION")
+                            manager.isSpeakerphoneOn = true
+                        }
                     } else {
                         @Suppress("DEPRECATION")
                         manager.isSpeakerphoneOn = true
@@ -118,7 +122,7 @@ class AudioLevelMonitor(context: Context) {
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(attrs)
                     .setAcceptsDelayedFocusGain(true)
                     .setOnAudioFocusChangeListener(legacyFocusListener)
@@ -130,7 +134,7 @@ class AudioLevelMonitor(context: Context) {
                 manager.requestAudioFocus(
                     legacyFocusListener,
                     AudioManager.STREAM_VOICE_CALL,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                    AudioManager.AUDIOFOCUS_GAIN
                 )
             }
         } catch (_: Exception) {

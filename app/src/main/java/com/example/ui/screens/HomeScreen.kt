@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VideoCall
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.VideoCall
@@ -84,9 +85,11 @@ import com.example.R
 import com.example.data.RecentMeeting
 import com.example.data.UiState
 import com.example.media.LocalRecordingManager
+import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.components.UyghurAtlasBorderStrip
 import com.example.ui.components.UyghurOrnamentDivider
 import com.example.ui.components.uyghurGirihBackdrop
+import com.example.update.AppUpdateInfo
 import com.example.viewmodel.HomeViewModel
 
 @Composable
@@ -98,6 +101,9 @@ fun HomeScreen(
     photoUrl: String?,
     isDarkMode: Boolean,
     onToggleTheme: () -> Unit,
+    availableUpdate: AppUpdateInfo? = null,
+    onPromptUpdate: () -> Unit = {},
+    onCheckForUpdate: () -> Unit = {},
     onEnterMeeting: (meetingId: String, audioEnabled: Boolean, videoEnabled: Boolean) -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -131,6 +137,10 @@ fun HomeScreen(
                     email = email,
                     photoUrl = photoUrl,
                     isDarkMode = isDarkMode,
+                    hasUpdate = availableUpdate != null,
+                    onCheckForUpdate = {
+                        if (availableUpdate != null) onPromptUpdate() else onCheckForUpdate()
+                    },
                     onToggleTheme = onToggleTheme,
                     onSignOut = onSignOut
                 )
@@ -219,6 +229,8 @@ fun HomeScreen(
                             MeetingsHomeContent(
                                 recentState = recentState,
                                 isBusy = isBusy,
+                                availableUpdate = availableUpdate,
+                                onPromptUpdate = onPromptUpdate,
                                 onOpenCreate = { showCreateDialog = true },
                                 onOpenJoin = { showJoinDialog = true },
                                 onQuickJoin = { code ->
@@ -283,6 +295,8 @@ private fun HomeTopBar(
     email: String,
     photoUrl: String?,
     isDarkMode: Boolean,
+    hasUpdate: Boolean,
+    onCheckForUpdate: () -> Unit,
     onToggleTheme: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -340,6 +354,17 @@ private fun HomeTopBar(
                 }
 
                 IconButton(
+                    onClick = onCheckForUpdate,
+                    modifier = Modifier.testTag("check_update_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SystemUpdate,
+                        contentDescription = "يېڭىلىنىش تەكشۈرۈش",
+                        tint = if (hasUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
                     onClick = onToggleTheme,
                     modifier = Modifier.testTag("theme_toggle_button")
                 ) {
@@ -369,6 +394,8 @@ private fun HomeTopBar(
 private fun MeetingsHomeContent(
     recentState: UiState<List<RecentMeeting>>,
     isBusy: Boolean,
+    availableUpdate: AppUpdateInfo?,
+    onPromptUpdate: () -> Unit,
     onOpenCreate: () -> Unit,
     onOpenJoin: () -> Unit,
     onQuickJoin: (String) -> Unit
@@ -378,6 +405,14 @@ private fun MeetingsHomeContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (availableUpdate != null) {
+            item {
+                UpdateAvailableBanner(
+                    update = availableUpdate,
+                    onUpdateClick = onPromptUpdate
+                )
+            }
+        }
         item {
             Card(
                 shape = RoundedCornerShape(26.dp),

@@ -29,6 +29,7 @@ import com.example.auth.isFirebaseConfigured
 import com.example.auth.signOut
 import com.example.data.MeetingRepository
 import com.example.media.LocalRecordingManager
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MeetingRoomScreen
@@ -36,11 +37,14 @@ import com.example.ui.screens.WelcomeScreen
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.ThemePreferenceManager
 import com.example.ui.theme.ZerekYighinTheme
+import com.example.update.AppUpdateChecker
+import com.example.update.AppUpdateInfo
 import com.example.viewmodel.ActiveMeetingViewModel
 import com.example.viewmodel.HomeViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,10 +52,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
+            val scope = rememberCoroutineScope()
             val themeManager = remember(context) { ThemePreferenceManager(context) }
             val themeMode by themeManager.themeMode.collectAsStateWithLifecycle()
             val isDarkMode = themeMode == ThemeMode.NIGHT
             var showWelcome by rememberSaveable { mutableStateOf(true) }
+            var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+            var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
+
+            LaunchedEffect(Unit) {
+                AppUpdateChecker.checkForUpdate().onSuccess { info ->
+                    if (info != null) {
+                        availableUpdate = info
+                        showUpdateDialog = true
+                        AppUpdateChecker.postUpdateNotificationIfPermitted(context, info)
+                    }
+                }
+            }
 
             LaunchedEffect(isDarkMode) {
                 enableEdgeToEdge(
@@ -89,9 +106,44 @@ class MainActivity : ComponentActivity() {
                     } else {
                         AppNavigation(
                             isDarkMode = isDarkMode,
-                            onToggleTheme = { themeManager.toggleTheme() }
+                            onToggleTheme = { themeManager.toggleTheme() },
+                            availableUpdate = availableUpdate,
+                            onPromptUpdate = { showUpdateDialog = true },
+                            onCheckForUpdate = { onResultMessage ->
+                                scope.launch {
+                                    AppUpdateChecker.checkForUpdate()
+                                        .onSuccess { info ->
+                                            if (info != null) {
+                                                availableUpdate = info
+                                                showUpdateDialog = true
+                                                AppUpdateChecker.postUpdateNotificationIfPermitted(context, info)
+                                            } else {
+                                                onResultMessage("ئەپ ئەڭ يېڭى نەشرىدە (v${BuildConfig.VERSION_NAME}).")
+                                            }
+                                        }
+                                        .onFailure {
+                                            onResultMessage("يېڭىلىنىش تەكشۈرۈشتە تور خاتالىقى كۆرۈلدى.")
+                                        }
+                                }
+                            }
                         )
                     }
+                }
+
+                val activeUpdate = availableUpdate
+                if (showUpdateDialog && activeUpdate != null) {
+                    AppUpdateDialog(
+                        update = activeUpdate,
+                        onUpdateNow = {
+                            showUpdateDialog = false
+                            AppUpdateChecker.openApkUpdate(context, activeUpdate, openReleasePage = false)
+                        },
+                        onOpenReleasePage = {
+                            showUpdateDialog = false
+                            AppUpdateChecker.openApkUpdate(context, activeUpdate, openReleasePage = true)
+                        },
+                        onDismiss = { showUpdateDialog = false }
+                    )
                 }
             }
         }
@@ -101,7 +153,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppNavigation(
     isDarkMode: Boolean,
-    onToggleTheme: () -> Unit
+    onToggleTheme: () -> Unit,
+    availableUpdate: AppUpdateInfo? = null,
+    onPromptUpdate: () -> Unit = {},
+    onCheckForUpdate: ((String) -> Unit) -> Unit = {}
 ) {
     val context = LocalContext.current
     val firebaseReady = remember(context) { isFirebaseConfigured(context) }
@@ -111,6 +166,8 @@ fun AppNavigation(
             isDarkMode = isDarkMode,
             onToggleTheme = onToggleTheme,
             firebaseConfigured = false,
+            availableUpdate = availableUpdate,
+            onPromptUpdate = onPromptUpdate,
             onAuthSuccess = {}
         )
         return
@@ -125,6 +182,8 @@ fun AppNavigation(
             isDarkMode = isDarkMode,
             onToggleTheme = onToggleTheme,
             firebaseConfigured = true,
+            availableUpdate = availableUpdate,
+            onPromptUpdate = onPromptUpdate,
             onAuthSuccess = {}
         )
     } else {
@@ -135,7 +194,10 @@ fun AppNavigation(
                 email = user.email ?: "",
                 photoUrl = user.photoUrl?.toString(),
                 isDarkMode = isDarkMode,
-                onToggleTheme = onToggleTheme
+                onToggleTheme = onToggleTheme,
+                availableUpdate = availableUpdate,
+                onPromptUpdate = onPromptUpdate,
+                onCheckForUpdate = onCheckForUpdate
             )
         }
     }
@@ -148,7 +210,10 @@ private fun AuthenticatedRoot(
     email: String,
     photoUrl: String?,
     isDarkMode: Boolean,
-    onToggleTheme: () -> Unit
+    onToggleTheme: () -> Unit,
+    availableUpdate: AppUpdateInfo?,
+    onPromptUpdate: () -> Unit,
+    onCheckForUpdate: ((String) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -193,6 +258,13 @@ private fun AuthenticatedRoot(
             photoUrl = photoUrl,
             isDarkMode = isDarkMode,
             onToggleTheme = onToggleTheme,
+            availableUpdate = availableUpdate,
+            onPromptUpdate = onPromptUpdate,
+            onCheckForUpdate = {
+                onCheckForUpdate { msg ->
+                    homeViewModel.showError(msg)
+                }
+            },
             onEnterMeeting = { meetingId, audio, video ->
                 joinAudioEnabled = audio
                 joinVideoEnabled = video

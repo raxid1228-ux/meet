@@ -66,9 +66,11 @@ import com.example.auth.attemptAutoSignIn
 import com.example.auth.checkPendingBrowserSignIn
 import com.example.auth.onGoogleBrowserSignInClicked
 import com.example.auth.onGoogleSignInClicked
+import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.components.UyghurAtlasBorderStrip
 import com.example.ui.components.UyghurOrnamentDivider
 import com.example.ui.components.uyghurGirihBackdrop
+import com.example.update.AppUpdateInfo
 import kotlinx.coroutines.Job
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -77,6 +79,8 @@ fun AuthScreen(
     isDarkMode: Boolean,
     onToggleTheme: () -> Unit,
     firebaseConfigured: Boolean = true,
+    availableUpdate: AppUpdateInfo? = null,
+    onPromptUpdate: () -> Unit = {},
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
@@ -294,6 +298,13 @@ fun AuthScreen(
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (availableUpdate != null) {
+                    UpdateAvailableBanner(
+                        update = availableUpdate,
+                        onUpdateClick = onPromptUpdate,
+                        modifier = Modifier.padding(bottom = 14.dp)
+                    )
+                }
                 if (!firebaseConfigured) {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,

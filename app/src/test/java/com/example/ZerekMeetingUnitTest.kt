@@ -189,6 +189,15 @@ class ZerekMeetingUnitTest {
         assertTrue(webrtcMgr.contains("setSamplesReadyCallback"))
         assertTrue(webrtcMgr.contains("pendingRemoteCandidates"))
         assertTrue(webrtcMgr.contains("track.setVolume(1.0)"))
+        assertTrue(webrtcMgr.contains("bindAnswerTransceivers"))
+        assertTrue(webrtcMgr.contains("turn:openrelay.metered.ca"))
+        assertTrue(webrtcMgr.contains("setSpeakerMute(false)"))
+
+        val audioMonitor = File("src/main/java/com/example/media/AudioLevelMonitor.kt").let {
+            if (it.exists()) it else File("app/src/main/java/com/example/media/AudioLevelMonitor.kt")
+        }.readText()
+        assertTrue(audioMonitor.contains("setCommunicationDevice"))
+        assertTrue(audioMonitor.contains("isSpeakerphoneOn = enabled"))
 
         val roomScreen = File("src/main/java/com/example/ui/screens/MeetingRoomScreen.kt").let {
             if (it.exists()) it else File("app/src/main/java/com/example/ui/screens/MeetingRoomScreen.kt")
@@ -196,5 +205,18 @@ class ZerekMeetingUnitTest {
         assertTrue(roomScreen.contains("WebRtcMeetingManager"))
         assertTrue(roomScreen.contains("audioMonitor.configureForMeeting"))
         assertTrue(roomScreen.contains("WebRtcVideoSurface"))
+        assertTrue(roomScreen.contains("onPeerAudioConnected"))
+    }
+
+    @Test
+    fun app_update_checker_semver_comparison_works() {
+        assertEquals("1.4.1", com.example.update.AppUpdateChecker.normalizeVersion("v1.4.1"))
+        assertEquals("1.4.1", com.example.update.AppUpdateChecker.normalizeVersion("V1.4.1-beta"))
+        assertTrue(com.example.update.AppUpdateChecker.isNewerVersion("1.4.2", "1.4.1"))
+        assertTrue(com.example.update.AppUpdateChecker.isNewerVersion("v1.5.0", "1.4.9"))
+        assertTrue(com.example.update.AppUpdateChecker.isNewerVersion("2.0.0", "1.9.9"))
+        assertFalse(com.example.update.AppUpdateChecker.isNewerVersion("1.4.1", "1.4.1"))
+        assertFalse(com.example.update.AppUpdateChecker.isNewerVersion("1.4.0", "1.4.1"))
     }
 }
+

@@ -76,6 +76,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,6 +139,7 @@ fun MeetingRoomScreen(
 
     val audioMonitor = remember(context) { AudioLevelMonitor(context) }
     val audioLevel by audioMonitor.level.collectAsStateWithLifecycle()
+    val latestSpeakerEnabled by rememberUpdatedState(mediaState.speakerphoneEnabled)
 
     val webRtcManager = remember(context, meetingId, currentUserId, audioMonitor) {
         WebRtcMeetingManager(
@@ -150,6 +152,11 @@ fun MeetingRoomScreen(
             },
             onDeleteSignal = { signalId ->
                 viewModel.deleteWebRtcSignal(signalId)
+            },
+            onPeerAudioConnected = {
+                scope.launch {
+                    audioMonitor.configureForMeeting(latestSpeakerEnabled)
+                }
             },
             onStatusNotice = { msg ->
                 viewModel.showNotice(msg)
@@ -257,11 +264,13 @@ fun MeetingRoomScreen(
         }
     }
 
-    LaunchedEffect(mediaState.audioEnabled, hasMicPerm) {
+    LaunchedEffect(participants, mediaState.audioEnabled, hasMicPerm) {
         webRtcManager.updateLocalAudioState(
             enabled = mediaState.audioEnabled,
             micPermissionGranted = hasMicPerm
         )
+        viewModel.syncRemoteHostMute(participants)
+        webRtcManager.syncParticipants(participants)
     }
 
     LaunchedEffect(mediaState.videoEnabled, hasCameraPerm, mediaState.useFrontCamera) {
@@ -270,11 +279,6 @@ fun MeetingRoomScreen(
             cameraPermissionGranted = hasCameraPerm,
             frontCamera = mediaState.useFrontCamera
         )
-    }
-
-    LaunchedEffect(participants) {
-        viewModel.syncRemoteHostMute(participants)
-        webRtcManager.syncParticipants(participants)
     }
 
     LaunchedEffect(signals) {

@@ -19,4 +19,6 @@
     <string name="notification_channel_desc">ئاۋازلىق، سىنلىق يىغىن ۋە ئېكران ئورتاقلىشىش ھالىتى</string>
     <string name="notification_meeting_active">زېرەك يىغىن ئاكتىپ — ئالاقە داۋاملىشىۋاتىدۇ</string>
     <string name="notification_screen_share_active">ئېكران ئورتاقلىشىش ئاكتىپ</string>
+    <string name="update_channel_name">ئەپ يېڭىلاش ئۇقتۇرۇشى</string>
+    <string name="update_channel_desc">زېرەك يىغىن ئەپىنىڭ يېڭى نەشرى چىققاندا ئۇقتۇرىدۇ</string>
 </resources>

@@ -74,8 +74,10 @@ class ActiveMeetingViewModel(
                 val sorted = list.sortedWith(
                     compareByDescending<Participant> { it.uid == currentUserId }
                         .thenByDescending { it.screenSharing }
+                        .thenByDescending { it.audioEnabled && it.audioLevel > 5L }
                         .thenByDescending { it.handRaised }
                         .thenByDescending { it.role == "host" }
+                        .thenByDescending { it.audioEnabled }
                         .thenBy { it.displayName }
                 )
                 UiState.Success(sorted)
@@ -193,7 +195,7 @@ class ActiveMeetingViewModel(
         sdpMLineIndex: Int
     ) {
         viewModelScope.launch {
-            repository.sendSignal(
+            val res = repository.sendSignal(
                 meetingId = meetingId,
                 targetUid = targetUid,
                 type = type,
@@ -202,6 +204,14 @@ class ActiveMeetingViewModel(
                 sdpMid = sdpMid,
                 sdpMLineIndex = sdpMLineIndex
             )
+            res.onFailure { err ->
+                val fsErr = generateSequence(err) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    _noticeMessage.value = "ئاۋاز سىگنال رۇخسىتى (firestore.rules signals) يېتەرلىك ئەمەس."
+                }
+            }
         }
     }
 
